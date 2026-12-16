@@ -26,7 +26,7 @@ const POP_MIN = 2.8;           // the lowest pop, in deck lengths per second (a 
 const STOMP_PAD = 0.3;         // how far outside the board (in deck lengths) a click still counts as on it
 const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
 const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
-const LAND_TILT = 40;          // uncaught landings flatter than this are "sketchy", not a bail
+const LAND_TILT = 40;          // landings flatter than this are wheels down and count (stomped or not); steeper is a bail
 const MIN_FLICK = 2.0;         // deck lengths per second, below which a release does nothing
 const SLOP = 0.05;             // how far (in turns) a flip can come up short or long
 const SHADOW_X = 0.2, SHADOW_Y = 0.3;   // which way, and how far, shadows fall per unit of height
@@ -194,8 +194,8 @@ function bendModel(f) {
 p5.disableFriendlyErrors = true;   // p5's argument checks cost a lot every frame
 function preload() {
   if (!MODEL) return;
-  boardModel = loadModel('model/fingerboard_lite.obj');
-  boardTex = loadImage('model/fingerboard_lite_tex.png');
+  boardModel = loadModel('model/fingerboard_ramp.obj');
+  boardTex = loadImage('model/fingerboard_ramp_tex.png');
 }
 function setup() {
   pixelDensity(Math.min(1.5, window.devicePixelRatio || 1));   // 1.5 is sharp enough and much lighter than 2 on retina
@@ -460,19 +460,18 @@ function step(dt) {
 }
 
 function landed(nz) {
-  const d = deck;
-  if (d.catch) { groundPulse(d.x, d.y); d.flexV += 40; }   // planted: the board bows once more and a ring spreads over the floor
+  const d = deck, wheelsDown = nz > Math.cos(LAND_TILT * Math.PI / 180);
+  if (d.catch) d.flexV += 40;                                // planted: the board bows once more
+  if (d.catch || wheelsDown) groundPulse(d.x, d.y, d.yaw);   // dashes pulse out from under it
   if (PREVIEW) return;
   if (!d.planRoll && !d.planYaw && !d.planPitch) {          // a plain ollie: nice, but it does not count towards the streak
-    flash(d.catch ? 'ollie' : 'ollie · sloppy', d.catch ? 'good' : 'meh');
+    flash(d.catch ? 'ollie' : wheelsDown ? 'ollie' : 'ollie · sloppy', d.catch || wheelsDown ? 'good' : 'meh');
     return;
   }
-  if (d.catch) {
+  if (d.catch || wheelsDown) {                               // stomped, or just landed wheels down: both count
     streak++;
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
-    flash(trickName(d.planRoll, d.planYaw, d.planPitch) + ' · clean', 'good');
-  } else if (nz > Math.cos(LAND_TILT * Math.PI / 180)) {
-    flash('sketchy', 'meh');
+    flash(trickName(d.planRoll, d.planYaw, d.planPitch) + (d.catch ? ' · clean' : ''), 'good');
   } else {
     streak = 0;
     flash('bail', 'bad');
@@ -501,32 +500,36 @@ function flash(text, kind) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
 }
+// a landing: short solar dashes pulse out from under the board, in perspective on the floor (drawn on the 2D HUD: cheap)
 const groundPulses = [];
-function groundPulse(x, y) { groundPulses.push({ x, y, t: performance.now() }); }
-// the ring on the floor under the board when a stomp plants: one thin ring that spreads and fades (drawn in the scene, so the board sits on top of it)
-function drawFloorRings(L) {
-  const now = performance.now(), gl = drawingContext;
-  gl.disable(gl.DEPTH_TEST);
-  fill(228, 242, 34);   // Solar
+function groundPulse(x, y, yaw) { groundPulses.push({ x, y, yaw, t: performance.now() }); }
+const DASHES = 14, DASH_MS = 420;
+function drawDashes() {
+  const now = performance.now(), c = hudCtx, L = deckLength();
+  c.save(); c.strokeStyle = SOLAR; c.lineCap = 'round';
   for (let i = groundPulses.length - 1; i >= 0; i--) {
-    const p = groundPulses[i], k = (now - p.t) / 520;
+    const p = groundPulses[i], k = (now - p.t) / DASH_MS;
     if (k >= 1) { groundPulses.splice(i, 1); continue; }
-    const e = 1 - Math.pow(1 - k, 3), r = L * (0.32 + 0.38 * e), w = L * 0.03 * (1 - k) + 1;
-    fill(228, 242, 34, 235 * (1 - k) * (1 - k));
-    beginShape(TRIANGLE_STRIP);
-    for (let a = 0; a <= 64; a++) {
-      const t = a / 64 * TWO_PI_, c = Math.cos(t), s2 = Math.sin(t);
-      vertex(p.x + (r - w) * c, p.y + (r - w) * s2, 0.5); vertex(p.x + (r + w) * c, p.y + (r + w) * s2, 0.5);
+    const e = 1 - Math.pow(1 - k, 3), cs = Math.cos(p.yaw), sn = Math.sin(p.yaw);
+    const r1 = 1 + 0.45 * e, r2 = r1 + 0.22 * (1 - k) + 0.04;   // in units of the ring around the board
+    c.globalAlpha = 1 - k * k; c.lineWidth = 3.5 * (1 - k) + 1;
+    c.beginPath();
+    for (let j = 0; j < DASHES; j++) {
+      const t = (j + 0.5) / DASHES * TWO_PI_, ex = Math.cos(t) * 0.62 * L, ey = Math.sin(t) * 0.3 * L;   // an oval round the deck
+      const wx = ex * cs - ey * sn, wy = ex * sn + ey * cs;
+      const a = project(p.x + wx * r1, p.y + wy * r1, 0), b = project(p.x + wx * r2, p.y + wy * r2, 0);
+      c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]);
     }
-    endShape();
+    c.stroke();
   }
-  gl.enable(gl.DEPTH_TEST);
+  c.restore();
 }
 let aimDrawn = false;
 function drawAim() {
   const show = press && !press.ignore;
-  if (aimDrawn) hudCtx.clearRect(0, 0, innerWidth, innerHeight);   // only touch the HUD when the aim line is up
-  aimDrawn = !!show;
+  if (aimDrawn) hudCtx.clearRect(0, 0, innerWidth, innerHeight);   // only touch the HUD when something is on it
+  aimDrawn = !!show || groundPulses.length > 0;
+  drawDashes();
   if (!show) return;
   hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
@@ -613,7 +616,6 @@ function draw() {
   noLights();
   noStroke();
   drawShadow(d, M, W, L);
-  drawFloorRings(L);
 
   if (MODEL) { ambientLight(190); directionalLight(96, 94, 90, 0.3, 0.45, -0.85); }   // (the colour and shading are baked into the texture)
   else { ambientLight(138); directionalLight(172, 170, 164, 0.3, 0.45, -0.85); }
