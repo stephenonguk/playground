@@ -5,6 +5,8 @@
 //   grip:      the top of the deck, what you see when it is the right way up
 //   underside: the graphic, what you see after a kickflip
 // Underside reads correctly when the board is rolled over its long edge.
+// The Blender board (the default) uses its own texture instead; makePeepDeck() below turns that into a black deck
+// with a peep on it, for the deck rack.
 
 const BG = '#F9F8F5', SOLAR = '#E4F222', INK = '#0C0A08';
 const RAMP_MARK = 'M18.5447 17.2183V17.2887L8.44458 17.2923V17.2183C9.90099 16.3839 10.9063 15.534 11.8109 14.6459H15.9582L18.5447 17.2183ZM16.0422 3.87542L13.4821 1.32812H13.4077C13.4077 1.32812 13.4509 6.07536 9.15239 10.3929C4.9463 14.6185 0 14.628 0 14.628V14.702L2.60811 17.2935C2.60811 17.2935 7.48243 17.3424 11.7881 13.0583C16.0782 8.78857 16.0422 3.87542 16.0422 3.87542Z';
@@ -70,6 +72,39 @@ function makeUnderside() {
   x.scale(s, s);
   x.fillStyle = INK;
   x.fill(new Path2D(RAMP_MARK));
+  x.restore();
+  return fromCanvas(c);
+}
+
+// ---------- peep decks (the Blender board) ----------
+// A peep deck is the model's texture with the solar yellow painted black (the graphic, and the bottom ply on the
+// edge), then the peep in the middle of the graphic. The peeps are drawn on black, so they go on with 'lighten':
+// the square round each one vanishes into the black deck.
+const GRAPHIC = { x: 0, y: 288, w: 228, h: 735 };   // where the underside graphic sits in the 1024 square texture
+const DECK_BLACK = [17, 16, 15];
+const PEEP_SIZE = 0.92;                              // the peep image across the deck, as a share of its width
+
+function makePeepDeck(base, peep) {
+  const c = scratch(base.width, base.height), x = c.getContext('2d');
+  x.drawImage(base.canvas, 0, 0);
+  const px = x.getImageData(0, 0, c.width, c.height), d = px.data, W = c.width, G = GRAPHIC;
+  for (let k = 0; k < d.length; k += 4) {
+    const r = d[k], g = d[k + 1], b = d[k + 2], i = k / 4, X = i % W, Y = (i - X) / W;
+    const yellow = g > 24 && g > r * 0.93 && b < 0.55 * g;                                          // (and yellow fading to black)
+    const wordmark = r + g + b < 120 && X >= G.x && X < G.x + G.w && Y >= G.y && Y < G.y + G.h;     // the black Ramp wordmark
+    if (yellow || wordmark) { d[k] = DECK_BLACK[0]; d[k + 1] = DECK_BLACK[1]; d[k + 2] = DECK_BLACK[2]; }
+  }
+  x.putImageData(px, 0, 0);
+  const s = GRAPHIC.w * PEEP_SIZE;
+  x.save();
+  x.beginPath();
+  x.rect(GRAPHIC.x, GRAPHIC.y, GRAPHIC.w, GRAPHIC.h);
+  x.clip();
+  x.globalCompositeOperation = 'lighten';
+  x.imageSmoothingQuality = 'high';
+  x.translate(GRAPHIC.x + GRAPHIC.w / 2, GRAPHIC.y + GRAPHIC.h / 2);
+  x.rotate(-Math.PI / 2);                            // the same way round as the Ramp wordmark it replaces
+  x.drawImage(peep.canvas, -s / 2, -s / 2, s, s);
   x.restore();
   return fromCanvas(c);
 }
