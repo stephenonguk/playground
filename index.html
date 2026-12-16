@@ -83,6 +83,13 @@
     .motion .art { background: var(--surface-black); }
     .motion video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 
+    /* Retake Local: a play mark on Surface Black, a mono label underneath. */
+    .retake .art { background: var(--surface-black); color: var(--white); display: grid; place-items: center; }
+    .retake .play { width: 30%; height: auto; display: block; transition: transform 0.5s var(--out); }
+    .retake:hover .play { transform: scale(1.08); }
+    .retake .label { position: absolute; left: 0; right: 0; bottom: 9%; text-align: center; font: 400 clamp(16px, 1.8vw, 24px)/1 var(--sans); letter-spacing: -0.02em; }
+    .retake .label small { display: block; margin-top: 8px; font: 11px var(--mono); letter-spacing: 0.04em; color: var(--hushed-reverse); }
+
     @media (max-width: 900px) {
       main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -129,6 +136,12 @@
         <div class="arcade-scale">
           <iframe src="ramp-type/?preview=4" title="Ramp Type preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
         </div>
+      </div>
+    </a>
+    <a class="tile retake" href="retake-local/" aria-label="Retake Local">
+      <div class="art">
+        <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path fill="#E4F222" d="M7 4.5v15l12.5-7.5z"/></svg>
+        <span class="label">Retake Local<small>DOWNLOAD · TEST BUILD</small></span>
       </div>
     </a>
   </main>

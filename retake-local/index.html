@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Retake Local</title>
+  <link rel="icon" href="../motion-slider/glyph.svg">
+  <link rel="stylesheet" href="../lib/solar.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      background: var(--surface-gray); color: var(--black);
+      font-family: var(--sans); -webkit-font-smoothing: antialiased;
+      font-size: 17px; line-height: 1.5; letter-spacing: -0.17px;
+    }
+    a { color: inherit; }
+    .back { position: fixed; z-index: 5; top: 24px; left: 24px; }
+    .embedded .back { display: none; }
+    main { max-width: 760px; margin: 0 auto; padding: 120px var(--pad) 96px; }
+    h1 { font-weight: 400; font-size: clamp(44px, 7vw, 72px); line-height: 1; letter-spacing: -0.03em; margin: 12px 0 24px; }
+    h2 { font-weight: 400; font-size: 26px; letter-spacing: -0.02em; margin: 56px 0 12px; }
+    p, li { max-width: 62ch; }
+    .lede { font-size: 21px; line-height: 1.4; }
+    .download {
+      display: inline-flex; align-items: center; gap: 12px; margin: 16px 0 8px;
+      height: 60px; padding: 0 28px; background: var(--solar); color: var(--black);
+      font: 400 20px/1 var(--sans); text-decoration: none;
+    }
+    .download:hover { background: var(--solar-light); }
+    .download:focus-visible { outline: 2px solid var(--black); outline-offset: 3px; }
+    .download svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    ol { padding-left: 1.4em; }
+    li { margin: 0 0 12px; }
+    code, pre { font-family: var(--mono); font-size: 14px; }
+    code { background: var(--gray-1); padding: 2px 6px; }
+    pre { background: var(--surface-black); color: var(--white); padding: 16px 18px; overflow-x: auto; margin: 10px 0 0; }
+    pre code { background: none; padding: 0; }
+    .copy { position: relative; }
+    .copy button {
+      position: absolute; top: 8px; right: 8px; border: 0; cursor: pointer;
+      background: var(--gray-8); color: var(--white); font: 11px var(--mono); padding: 6px 10px;
+    }
+    .copy button:hover { background: var(--gray-7); }
+    .note { color: var(--gray-7); font-size: 15px; }
+    @media (max-width: 720px) { .back { top: 16px; left: 16px; } main { padding-top: 96px; } }
+  </style>
+  <script>
+    if (window.top !== window) document.documentElement.classList.add('embedded');
+  </script>
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <a class="back solar-back" href="../" title="Back to the Playground">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="arrow" d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    <span>Back</span>
+  </a>
+
+  <main>
+    <span class="mono">TEST BUILD · MAC · CLAUDE CODE</span>
+    <h1>Retake Local</h1>
+    <p class="lede">A video review site for animation renders that runs on your own Mac. Claude uploads a render, you leave notes or draw on frames, press Send, and Claude makes the changes and uploads the next version.</p>
+    <p>You can also start from a storyboard: drop in frames or Figma links, add timing and motion notes, and Claude builds v1 in After Effects or Cavalry. No account, key or login, and nothing leaves your computer.</p>
+
+    <a class="download" href="Retake-Local.zip" download>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M5 20h14"/></svg>
+      Download Retake-Local.zip
+    </a>
+    <p class="note">About 100 KB. Includes an install script and INSTALL.md.</p>
+
+    <h2>What you need</h2>
+    <ul>
+      <li>A Mac with <strong>Claude Code</strong>: the Claude desktop app's Code tab, or <code>claude</code> in Terminal.</li>
+      <li><strong>Python 3.</strong> Most Macs already have it. If not, run <code>xcode-select --install</code>.</li>
+      <li>Optional: <strong>ffmpeg</strong> (<code>brew install ffmpeg</code>) so uploads are compressed.</li>
+      <li>Optional: <strong>After Effects 2026</strong> or <strong>Cavalry</strong>, for Claude to edit and re-render projects, and the Figma connector for storyboards from Figma links.</li>
+    </ul>
+
+    <h2>Install</h2>
+    <ol>
+      <li>Unzip <code>Retake-Local.zip</code>. You get a folder called <code>Retake-Local</code>.</li>
+      <li>
+        Either open Claude Code in that folder and say <strong>“Install this using INSTALL.md”</strong>, or run this in Terminal:
+        <div class="copy"><pre><code>sh ~/Downloads/Retake-Local/install.sh</code></pre><button type="button">Copy</button></div>
+      </li>
+      <li>Start a new Claude Code session so it finds the new skill. The site opens at <code>http://localhost:4400</code>.</li>
+    </ol>
+
+    <h2>Try it</h2>
+    <p>In Claude Code, ask things like:</p>
+    <ul>
+      <li>“Open Retake Local”</li>
+      <li>“Render this comp and send it to Retake Local”</li>
+      <li>“Pick up my Retake Local notes”</li>
+      <li>“Build v1 from the Retake Local storyboard”</li>
+    </ul>
+
+    <h2>Good to know</h2>
+    <ul>
+      <li>Videos, notes and project files are kept in <code>~/Retake Local</code>.</li>
+      <li>When you press Send and no Claude session is waiting, Retake Local starts a background Claude run with a short list of allowed tools. To turn that off, start it with <code>RETAKE_AUTOSTART=0</code>.</li>
+      <li>The After Effects helpers expect After Effects 2026. On another version, change the app name in <code>ae-run.sh</code> and <code>ae-render.sh</code>.</li>
+    </ul>
+
+    <h2>Uninstall</h2>
+    <div class="copy"><pre><code>python3 ~/.claude/skills/retake-local/retake-local.py stop; rm -rf ~/.claude/skills/retake-local</code></pre><button type="button">Copy</button></div>
+    <p class="note">Delete <code>~/Retake Local</code> too if you don't want to keep your videos and notes.</p>
+
+    <p class="note" style="margin-top:56px">This is a test build. Anything broken or confusing, tell Stephen.</p>
+  </main>
+
+  <script>
+    document.querySelectorAll('.copy button').forEach((b) => b.addEventListener('click', () => {
+      navigator.clipboard.writeText(b.previousElementSibling.textContent).then(() => {
+        b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500);
+      });
+    }));
+  </script>
+</body>
+</html>
