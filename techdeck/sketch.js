@@ -1,15 +1,18 @@
 // Tech deck.
 // Drag and let go while moving to flick: how fast sets the pop, sideways
 // spins it over its long edge (kickflip / heelflip), up and down spins it
-// flat (shove-it). While it is in the air, click once to catch it. The catch
-// only works when the board is nearly flat, on its way down and close to the
-// ground, and you only get one try per flick.
+// flat (shove-it). While it is in the air, click the board to stomp it, like
+// catching a skateboard under your foot. The stomp only works when the board is
+// nearly flat, on its way down and close to the ground, and you only get one
+// try per flick.
 // Colours and the deck art live in art.js.
 
 // ---------- tuning ----------
 const DECK_SHARE = 0.15;       // deck length as a share of the page width
 const GRAVITY = 12;            // deck lengths per second squared
-const VIEW_TILT = 24;          // degrees the camera leans back from straight down
+const VIEW_TILT = 52;          // degrees the camera leans back from straight down (0 = top-down, 90 = side-on)
+const FOV = 0.62;              // camera field of view, radians
+const STOMP_PAD = 0.3;         // how far outside the board (in deck lengths) a click still counts as on it
 const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
 const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
 const LAND_TILT = 40;          // uncaught landings flatter than this are "sketchy", not a bail
@@ -42,6 +45,8 @@ const deck = {
   roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0,
 };
 let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
+const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };   // last physics step, so drawing can blend between steps
+const pointer = { x: -1e4, y: -1e4 };
 let press = null, streak = 0, best = +(localStorage.getItem('techdeck-best') || 0), hudCtx, acc = 0, flashTimer;
 const el = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -73,7 +78,7 @@ const restHeight = () => -lowest(rot(0, 0, 0), deckLength() / LW);
 
 // ---------- geometry ----------
 function makeGeometry() {
-  const NA = 44, NB = 8, N1 = NB + 1;
+  const NA = 96, NB = 12, N1 = NB + 1;
   const V = (x, y, z) => createVector(x, y, z);
   const norm = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return V(x / l, y / l, z / l); };
   const slope = (u, v) => {
@@ -122,8 +127,8 @@ function makeGeometry() {
 
   // points used for the shadow and for finding the lowest point
   SAMPLES = [];
-  for (let i = 0; i <= 24; i++) {
-    const u = -HL + 2 * HL * i / 24;
+  for (let i = 0; i <= 48; i++) {
+    const u = -HL + 2 * HL * i / 48;
     for (const s of [-1, 1]) {
       const v = s * halfWidth(u);
       SAMPLES.push([u, v, surface(u, v) + T / 2], [u, v, surface(u, v) - T / 2]);
@@ -163,6 +168,7 @@ function setup() {
   hudCtx = el('hud').getContext('2d');
   sizeHud();
   deck.z = restHeight();
+  keepPrev();
   showScore();
   bindInput();
   window.deck = deck;   // handy for poking at in the console
@@ -178,11 +184,12 @@ function sizeHud() {
 function bindInput() {
   addEventListener('pointerdown', e => {
     if (e.button > 0 || (e.target.closest && e.target.closest('a'))) return;
-    if (deck.air) { tryCatch(); press = { ignore: true }; return; }
+    if (deck.air) { tryCatch(e.clientX, e.clientY); press = { ignore: true }; return; }
     if (!ready()) { press = { ignore: true }; return; }
     press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, hist: [[performance.now(), e.clientX, e.clientY]] };
   });
   addEventListener('pointermove', e => {
+    pointer.x = e.clientX; pointer.y = e.clientY;
     if (!press || press.ignore) return;
     const now = performance.now();
     press.cx = e.clientX; press.cy = e.clientY;
@@ -202,12 +209,14 @@ function bindInput() {
   addEventListener('blur', () => { press = null; });
   addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') reset(); });
 }
-function ready() { return !deck.air && deck.settle > 0.28 && Math.abs(deck.wr) + Math.abs(deck.wp) < 1.2 && Math.abs(deck.wy) < 3; }
+function ready() { return !deck.air && deck.settle > 0.12 && Math.abs(deck.wr) + Math.abs(deck.wp) < 2 && Math.abs(deck.wy) < 6; }
 
 function reset() {
   Object.assign(deck, { x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   deck.z = restHeight();
+  keepPrev();
 }
+function keepPrev() { for (const k in prev) prev[k] = deck[k]; }
 
 // how long a launch takes to come back down, counting how the spin lifts the lowest point
 function flightTime(vz, rr, ry) {
@@ -240,24 +249,54 @@ function flick(pxVx, pxVy) {
   }
   d.air = true; d.catch = false; d.tried = false; d.settle = 0;
   d.vz = vz * L;
-  d.vx = clamp(pxVx * 0.03, -1.4 * L, 1.4 * L);
-  d.vy = clamp(pxVy * 0.03, -1.4 * L, 1.4 * L);
+  d.vx = clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);
+  d.vy = clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
   d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = 0;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves;
   el('hint').classList.add('gone');
 }
 
-function tryCatch() {
+// where the board is on the screen: a point in the world, seen from the camera
+function project(x, y, z) {
+  const D = (height / 2) / Math.tan(FOV / 2), t = VIEW_TILT * Math.PI / 180, sn = Math.sin(t), cs = Math.cos(t);
+  const vy = y - D * sn, vz = z - D * cs;
+  const depth = -(vy * sn + vz * cs), up = -vy * cs + vz * sn;
+  return [width / 2 + D * x / depth, height / 2 - D * up / depth];
+}
+// is a screen point on the board? (a little generous, it is spinning and quick)
+function overBoard(px, py) {
+  const d = deck, L = deckLength(), W = L / LW, M = rot(d.yaw, d.pitch, d.roll);
+  const hull = convexHull(SAMPLES.map(p => project(
+    d.x + W * (M[0] * p[0] + M[1] * p[1] + M[2] * p[2]),
+    d.y + W * (M[3] * p[0] + M[4] * p[1] + M[5] * p[2]),
+    d.z + W * (M[6] * p[0] + M[7] * p[1] + M[8] * p[2]))));
+  let area = 0;
+  for (let i = 0; i < hull.length; i++) { const a = hull[i], b = hull[(i + 1) % hull.length]; area += a[0] * b[1] - b[0] * a[1]; }
+  const side = Math.sign(area) || 1;
+  let inside = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    inside = Math.min(inside, side * ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) / len);
+  }
+  return inside >= -STOMP_PAD * L;
+}
+
+// stomp: a click on the board while it is in the air (no point given = the preview playing itself)
+function tryCatch(px, py) {
   const d = deck; if (!d.air || d.tried) return;
+  if (px !== undefined && !overBoard(px, py)) return;   // missed the board: nothing happens, try again
   d.tried = true;
-  const W = deckLength() / LW, M = rot(d.yaw, d.pitch, d.roll);
+  const L = deckLength(), W = L / LW, M = rot(d.yaw, d.pitch, d.roll);
   const clear = d.z + lowest(M, W), nz = M[8];
-  if (d.vz < 0 && nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * deckLength()) d.catch = true;
-  else flash(d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
+  if (d.vz < 0 && nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * L) {
+    d.catch = true;
+    d.vz = Math.min(d.vz, -3.2 * L);    // the foot pushes it down: it plants instead of bouncing
+  } else flash(d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
 }
 
 // ---------- physics ----------
 function step(dt) {
+  keepPrev();
   const d = deck, L = deckLength(), W = L / LW, g = GRAVITY * L;
   d.vz -= g * dt;
   d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
@@ -277,15 +316,16 @@ function step(dt) {
     if (d.vz < 0) {
       if (d.air) { d.air = false; landed(M[8]); }
       const hit = -d.vz;
-      d.vz = hit > 0.35 * L ? hit * (d.catch ? 0.16 : 0.34) : 0;
+      d.vz = hit > 0.35 * L ? hit * (d.catch ? 0.05 : 0.22) : 0;
+      d.vx *= 0.35; d.vy *= 0.35;                 // wheels bite on landing, no sliding
       d.wr *= 0.6; d.wp *= 0.6;
       if (!d.catch && hit > 0.6 * L) { d.wr += (Math.random() - 0.5) * 5; d.wp += (Math.random() - 0.5) * 5; }
     }
   }
-  if (!d.catch && !d.air && clear < 0.28 * W) flatten(240, 20, Math.PI);   // a board on the ground settles flat, either way up
+  if (!d.catch && !d.air && clear < 0.28 * W) flatten(340, 38, Math.PI);   // a board on the ground settles flat, either way up (no rocking)
   if (touching) {
-    const f = Math.exp(-6 * dt);
-    d.vx *= f; d.vy *= f; d.wy *= Math.exp(-3 * dt);
+    const f = Math.exp(-18 * dt);
+    d.vx *= f; d.vy *= f; d.wy *= Math.exp(-10 * dt);
     d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
   } else d.settle = 0;
 
@@ -352,8 +392,7 @@ function convexHull(pts) {
   return lo.concat(hi);
 }
 
-function drawShadow(M, W, L) {
-  const d = deck;
+function drawShadow(d, M, W, L) {
   const pts = SAMPLES.map(p => {
     const x = d.x + W * (M[0] * p[0] + M[1] * p[1] + M[2] * p[2]);
     const y = d.y + W * (M[3] * p[0] + M[4] * p[1] + M[5] * p[2]);
@@ -389,27 +428,31 @@ function autoplay() {
     return;
   }
   const M = rot(d.yaw, d.pitch, d.roll), clear = d.z + lowest(M, L / LW);
-  if (d.vz < 0 && M[8] > Math.cos(14 * Math.PI / 180) && clear < 0.45 * L) tryCatch();
+  if (d.vz < 0 && M[8] > Math.cos(14 * Math.PI / 180) && clear < 0.45 * L) tryCatch();   // (no pointer: the preview stomps for itself)
 }
 
 let mipped = false;
+const STEP = 1 / 240;
 function draw() {
   if (PREVIEW) autoplay();
   acc += Math.min(deltaTime, 50) / 1000;
-  const STEP = 1 / 240;
   while (acc >= STEP) { step(STEP); acc -= STEP; }
 
-  const L = deckLength(), W = L / LW, d = deck, M = rot(d.yaw, d.pitch, d.roll);
+  const L = deckLength(), W = L / LW, a = acc / STEP;
+  const d = {};   // where to draw it: between the last two physics steps, so motion stays smooth at any frame rate
+  for (const k in prev) d[k] = prev[k] + (deck[k] - prev[k]) * a;
+  const M = rot(d.yaw, d.pitch, d.roll);
+  document.documentElement.style.cursor = !PREVIEW && deck.air && !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
   clear();
   background(BG);
 
-  const fov = 0.62, D = (height / 2) / Math.tan(fov / 2), tilt = VIEW_TILT * Math.PI / 180;
+  const fov = FOV, D = (height / 2) / Math.tan(fov / 2), tilt = VIEW_TILT * Math.PI / 180;
   perspective(fov, width / height, D * 0.1, D * 10);
   camera(0, D * Math.sin(tilt), D * Math.cos(tilt), 0, 0, 0, 0, 1, 0);
 
   noLights();
   noStroke();
-  drawShadow(M, W, L);
+  drawShadow(d, M, W, L);
 
   ambientLight(138);
   directionalLight(172, 170, 164, 0.3, 0.45, -0.85);
@@ -428,8 +471,8 @@ function draw() {
     push(); translate(cu, 0, -0.058); fill(120, 117, 112); box(0.42, 0.34, 0.04); pop();
     push(); translate(cu, 0, WHEEL_Z + 0.03); fill(186, 183, 176); box(0.16, 0.92, 0.1); pop();
     for (const cv of [-WHEEL_V, WHEEL_V]) {
-      push(); translate(cu, cv, WHEEL_Z); fill(246, 244, 238); cylinder(WHEEL_R, 0.2, 24, 1);
-      fill(160, 157, 150); cylinder(0.1, 0.212, 16, 1); pop();
+      push(); translate(cu, cv, WHEEL_Z); fill(246, 244, 238); cylinder(WHEEL_R, 0.2, 40, 1);
+      fill(160, 157, 150); cylinder(0.1, 0.212, 28, 1); pop();
     }
   }
   pop();
