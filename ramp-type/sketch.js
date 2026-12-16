@@ -1,5 +1,6 @@
 // ramp on one line: the letter under the cursor squeezes and the others stretch to fill the row.
-// Lower cursor = harder squeeze. Move the cursor off the page to relax back to the logo.
+// Move left and the logo grows to the full height of the page. Lower cursor = harder squeeze.
+// Move the cursor off the page to relax back to the logo.
 
 const BG = '#E4F222';        // Ramp Solar
 const INK = '#0C0A08';
@@ -25,6 +26,7 @@ const NATURAL = BOX.reduce((sum, b) => sum + b[2], 0);
 const CENTRES = BOX.map((b, i) => (BOX.slice(0, i).reduce((s, o) => s + o[2], 0) + b[2] / 2) / NATURAL);
 
 const letters = FREQ.map(freq => ({ v: 0, vel: 0, freq }));  // v = log of the width factor
+const tall = { v: 0, vel: 0, freq: 2.0 };  // 0 = wide band, 1 = full page height
 let paths, pointing = false;
 
 function setup() {
@@ -37,10 +39,19 @@ function mouseMoved() { pointing = true; }
 function mouseDragged() { pointing = true; }
 function mousePressed() { pointing = true; }
 
+// the row always spans the page; its height goes from the logo's own shape to the whole page
 function artboard() {
-  const w = min(width, height * ASPECT);
-  const h = w / ASPECT;
-  return { x: (width - w) / 2, y: (height - h) / 2, w, h };
+  const band = min(width / ASPECT, height);
+  const h = lerp(band, height, tall.v);
+  return { x: 0, y: (height - h) / 2, w: width, h };
+}
+
+function spring(s, to, dt, n) {
+  const w = TWO_PI * s.freq;
+  for (let k = 0; k < n; k++) {
+    s.vel += (w * w * (to - s.v) - 2 * DAMP * w * s.vel) * dt;
+    s.v += s.vel * dt;
+  }
 }
 
 // cursor x as a position in the row: 0 = on the r, 4 = on the mark
@@ -55,22 +66,18 @@ function letterAt(u) {
 function targets(a) {
   if (!pointing) return letters.map(() => 0);
   const j = letterAt((mouseX - a.x) / a.w);
-  const strength = map(constrain((mouseY - a.y) / a.h, 0, 1), 0, 1, 0.55, 1);
+  const strength = map(constrain(mouseY / height, 0, 1), 0, 1, 0.55, 1);
   return letters.map((_, i) =>
     strength * (Math.log(GROW) * abs(i - j) / (BOX.length - 1) + Math.log(SHRINK) * Math.exp(-sq((i - j) / 0.75))));
 }
 
 function draw() {
+  const n = 8, dt = Math.min(deltaTime, 50) / 1000 / n;
+  // full height once the cursor is near the left edge, the wide band near the right
+  spring(tall, pointing ? constrain(map(mouseX / width, 0.9, 0.08, 0, 1), 0, 1) : 0, dt, n);
   const a = artboard();
   const to = targets(a);
-  const n = 8, dt = Math.min(deltaTime, 50) / 1000 / n;
-  letters.forEach((l, i) => {
-    const w = TWO_PI * l.freq;
-    for (let k = 0; k < n; k++) {
-      l.vel += (w * w * (to[i] - l.v) - 2 * DAMP * w * l.vel) * dt;
-      l.v += l.vel * dt;
-    }
-  });
+  letters.forEach((l, i) => spring(l, to[i], dt, n));
 
   background(BG);
   const m = max(4, a.w * 0.007);  // outer margin
