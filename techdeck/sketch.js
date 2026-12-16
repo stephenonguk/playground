@@ -28,7 +28,8 @@ const CATCH_TILT = 30;         // degrees off flat the board can be and still be
 const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
 const LAND_TILT = 40;          // landings flatter than this are wheels down and count (stomped or not); steeper is a bail
 const MIN_FLICK = 2.0;         // deck lengths per second, below which a release does nothing
-const SLOP = 0.05;             // how far (in turns) a flip can come up short or long
+const SPIN_BASE = 2.75, SPIN_GAIN = 0.8;   // a sideways drag spins at base + gain x flick speed past the dead zone (a clean kickflip is a sideways flick of about 7)
+const TAIL_SPIN_BASE = 6, TAIL_SPIN_GAIN = 1.2;   // an angled tail flick spins at base + gain x flick speed (a clean kickflip is a flick of about 3)
 const SHADOW_X = 0.2, SHADOW_Y = 0.3;   // which way, and how far, shadows fall per unit of height
 
 // ---------- deck shape, in deck widths (the deck is 1 wide, LW long) ----------
@@ -282,7 +283,7 @@ function flightTime(vz, rr, ry, rp = 0) {
   return t;
 }
 
-function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held = 0) {
+function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held = 0, perfect = false) {
   const d = deck, L = deckLength();
   const ax = pxVx / L, ay = pxVy / L, sp = Math.hypot(ax, ay);
   const impossible = fromTail && held >= HOLD_FULL;
@@ -290,28 +291,32 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   let vz = clamp(3.0 + 0.3 * sp, impossible ? 3.6 : 3.0, 5.4);          // deck lengths per second
   while (vz > POP_MIN && !fits(d.z, vz)) vz -= 0.1;   // never pop it off the top of the page
   vz = Math.max(vz, POP_MIN);
-  // spins snap to whole turns so the board comes back round flat. A board that
-  // starts upside down needs a half turn extra to come back the right way up.
-  const raw = clamp(1.3 * dead(ax, 1.2), -16, 16) * 2 * vz / GRAVITY / TWO_PI_;
-  const over = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1;
-  let turns = over ? (Math.abs(raw) >= 0.3 ? Math.sign(raw) * (Math.floor(Math.abs(raw)) + 0.5) : 0) : Math.round(raw);
-  const rawYaw = clamp(1.1 * (fromTail ? VARIAL_GAIN : 1) * dead(ay, 1.2), -13, 13) * 2 * vz / GRAVITY / Math.PI;
-  const halves = Math.round(rawYaw);
-  if (fromTail && turns === 0 && Math.abs(ax) > KICK_ANGLE * sp) turns = Math.sign(ax) * (over ? 0.5 : 1);   // angled off a tail: always at least a kickflip / heelflip
-  const slop = Math.round(turns) === turns && turns ? (Math.random() * 2 - 1) * SLOP * Math.sign(turns) : 0;
-  const pitchTurns = impossible ? end : 0;           // fully down on the tail: the board wraps round it
-  let air = 2 * vz / GRAVITY, rr = 0, ry = 0, rp = 0;
-  for (let k = 0; k < 4; k++) {                      // the spin changes the flight time, which changes the spin
-    rr = (turns + slop) * TWO_PI_ / air; ry = halves * Math.PI / air; rp = pitchTurns * TWO_PI_ / air;
-    air = flightTime(vz * L, rr, ry, rp);
+  // Real spin, no auto-land: the flick sets how fast it spins, the pop sets how long it is in the air, and
+  // wherever it has got to when it comes down is how it lands (flat, on its side, or grip down). Same flick,
+  // same result, so it can be learnt. Only the front-page preview (perfect) still snaps to whole turns.
+  const dx = dead(ax, 1.2);
+  let wr = clamp(Math.sign(dx) * (SPIN_BASE * Math.min(1, Math.abs(dx) / 1.5) + SPIN_GAIN * Math.abs(dx)), -16, 16);   // radians per second
+  const wy = clamp(1.1 * (fromTail ? VARIAL_GAIN : 1) * dead(ay, 1.2), -13, 13);
+  if (fromTail && Math.abs(ax) > KICK_ANGLE * sp) {                         // angled off a tail: the kick spins it, harder flick = more spin
+    const kick = TAIL_SPIN_BASE + TAIL_SPIN_GAIN * sp;
+    if (Math.abs(wr) < kick) wr = Math.sign(ax) * kick;
+  }
+  const pitchTurns = impossible ? end : 0;           // fully down on the tail: the board wraps round it (kept as a set move)
+  let air = 2 * vz / GRAVITY, rr = wr, ry = wy, rp = 0;
+  if (perfect) {                                     // the preview: snap to whole turns, fitted to the flight
+    const over = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1;
+    const raw = wr * air / TWO_PI_, turns = over ? Math.sign(raw) * (Math.floor(Math.abs(raw)) + 0.5) : Math.round(raw) || Math.sign(raw);
+    for (let k = 0; k < 4; k++) { rr = turns * TWO_PI_ / air; ry = Math.round(wy * air / Math.PI) * Math.PI / air; air = flightTime(vz * L, rr, ry, 0); }
+  } else if (pitchTurns) {
+    for (let k = 0; k < 4; k++) { rp = pitchTurns * TWO_PI_ / air; air = flightTime(vz * L, rr, ry, rp); }
   }
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI; d.lR = d.lP = 0;   // drop the lean
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = false;
   d.vz = vz * L;
   d.vx = clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);
   d.vy = clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
-  d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = pitchTurns * TWO_PI_ / air;
-  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves; d.planPitch = pitchTurns;
+  d.wr = rr; d.wy = ry; d.wp = rp;
+  d.roll0 = d.roll; d.yaw0 = d.yaw; d.pitch0 = d.pitch; d.planRoll = 0; d.planYaw = 0; d.planPitch = pitchTurns; d.flipped = true;
   return true;
 }
 
@@ -321,7 +326,7 @@ function ollie(end) {
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI + end * 0.3; d.lR = d.lP = 0;
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true;
   d.vz = 3.4 * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
-  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0;
+  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0; d.flipped = false;
 }
 
 // the other way: where on the ground (at height z) is a screen point?
@@ -462,19 +467,24 @@ function step(dt) {
 function landed(nz) {
   const d = deck, wheelsDown = nz > Math.cos(LAND_TILT * Math.PI / 180);
   if (d.catch) d.flexV += 40;                                // planted: the board bows once more
-  if (d.catch || wheelsDown) groundPulse(d.x, d.y, d.yaw);   // dashes pulse out from under it
+  if (d.catch || wheelsDown) groundPulse(d.x, d.y, d.yaw);   // arcs ripple out from the wheels
   if (PREVIEW) return;
-  if (!d.planRoll && !d.planYaw && !d.planPitch) {          // a plain ollie: nice, but it does not count towards the streak
-    flash(d.catch ? 'ollie' : wheelsDown ? 'ollie' : 'ollie · sloppy', d.catch || wheelsDown ? 'good' : 'meh');
+  // what it actually did in the air (no plan: the spin is real)
+  const t = (d.roll - d.roll0) / TWO_PI_, startOver = Math.abs(Math.round(d.roll0 / Math.PI)) % 2 === 1;
+  const nr = d.flipped ? Math.round(t * 2) / 2 : 0, ny = d.flipped ? Math.round((d.yaw - d.yaw0) / Math.PI) : 0, np = d.planPitch;
+  if (!nr && !ny && !np) {                                   // a plain ollie: nice, but it does not count towards the streak
+    if (d.catch || wheelsDown) flash('ollie', 'good');
+    else { flash('bail', 'bad'); streak = 0; showScore(); }
     return;
   }
   if (d.catch || wheelsDown) {                               // stomped, or just landed wheels down: both count
     streak++;
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
-    flash(trickName(d.planRoll, d.planYaw, d.planPitch) + (d.catch ? ' · clean' : ''), 'good');
-  } else {
+    flash(trickName(nr, ny, np) + (d.catch ? ' · clean' : ''), 'good');
+  } else {                                                   // came down on its side or grip down: say which way to adjust
+    const off = startOver ? 0.5 : 0, aim = Math.max(Math.round(Math.abs(t) - off) + off, off || 1), short = Math.abs(t) < aim;   // nearest landable spin, at least one flip
     streak = 0;
-    flash('bail', 'bad');
+    flash(nz < -0.5 ? 'grip down · ' + (short ? 'flick harder' : 'flick softer') : 'on its side · ' + (short ? 'flick harder' : 'flick softer'), 'bad');
   }
   showScore();
 }
@@ -500,25 +510,28 @@ function flash(text, kind) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
 }
-// a landing: short solar dashes pulse out from under the board, in perspective on the floor (drawn on the 2D HUD: cheap)
+// a landing: two small solar arcs ripple out from each wheel, flat on the floor in perspective (drawn on the 2D HUD: cheap)
 const groundPulses = [];
 function groundPulse(x, y, yaw) { groundPulses.push({ x, y, yaw, t: performance.now() }); }
-const DASHES = 14, DASH_MS = 420;
+const ARC_MS = 360, ARC_SPAN = 0.42;   // how long the arcs last; half their sweep, in radians
 function drawDashes() {
-  const now = performance.now(), c = hudCtx, L = deckLength();
+  const now = performance.now(), c = hudCtx, W = deckLength() / LW;
   c.save(); c.strokeStyle = SOLAR; c.lineCap = 'round';
   for (let i = groundPulses.length - 1; i >= 0; i--) {
-    const p = groundPulses[i], k = (now - p.t) / DASH_MS;
+    const p = groundPulses[i], k = (now - p.t) / ARC_MS;
     if (k >= 1) { groundPulses.splice(i, 1); continue; }
     const e = 1 - Math.pow(1 - k, 3), cs = Math.cos(p.yaw), sn = Math.sin(p.yaw);
-    const r1 = 1 + 0.45 * e, r2 = r1 + 0.22 * (1 - k) + 0.04;   // in units of the ring around the board
-    c.globalAlpha = 1 - k * k; c.lineWidth = 3.5 * (1 - k) + 1;
+    c.globalAlpha = 1 - k; c.lineWidth = 2.5 * (1 - k) + 0.75;
     c.beginPath();
-    for (let j = 0; j < DASHES; j++) {
-      const t = (j + 0.5) / DASHES * TWO_PI_, ex = Math.cos(t) * 0.62 * L, ey = Math.sin(t) * 0.3 * L;   // an oval round the deck
-      const wx = ex * cs - ey * sn, wy = ex * sn + ey * cs;
-      const a = project(p.x + wx * r1, p.y + wy * r1, 0), b = project(p.x + wx * r2, p.y + wy * r2, 0);
-      c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]);
+    for (const u of [-TRUCK_U, TRUCK_U]) for (const v of [-WHEEL_V, WHEEL_V]) {
+      const cx = p.x + (u * cs - v * sn) * W, cy = p.y + (u * sn + v * cs) * W;   // the wheel, on the floor
+      const out = Math.atan2(v, u) + p.yaw;                                      // facing away from the board
+      for (const [r, span] of [[0.78 + 0.22 * e, ARC_SPAN], [0.98 + 0.3 * e, ARC_SPAN * 0.75]]) {   // inner and outer arc, in deck widths (far enough out to clear the deck)
+        for (let s = 0; s <= 8; s++) {
+          const a = out + span * (s / 4 - 1), q = project(cx + Math.cos(a) * r * W, cy + Math.sin(a) * r * W, 0);
+          if (s === 0) c.moveTo(q[0], q[1]); else c.lineTo(q[0], q[1]);
+        }
+      }
     }
     c.stroke();
   }
@@ -581,7 +594,7 @@ let nextTrick = 1200;
 function autoplay() {
   const d = deck, L = deckLength();
   if (!d.air) {
-    if (ready() && millis() > nextTrick) { flick(5 * L * (Math.random() < 0.5 ? 1 : -1), -0.3 * L); nextTrick = millis() + 1800; }
+    if (ready() && millis() > nextTrick) { flick(5 * L * (Math.random() < 0.5 ? 1 : -1), -0.3 * L, MIN_FLICK, false, 0, 0, true); nextTrick = millis() + 1800; }
     return;
   }
   const M = rot(d.yaw, d.pitch, d.roll), clear = d.z + lowest(M, L / LW);
