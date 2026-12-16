@@ -356,14 +356,16 @@ function zoneAt(px, py) {
 // stomp: a click on the board while it is in the air (no point given = the preview playing itself)
 function tryCatch(px, py) {
   const d = deck; if (!d.air || d.tried) return;
-  if (px !== undefined && !overBoard(px, py)) return;   // missed the board: nothing happens, try again
+  if (px !== undefined && !overBoard(px, py)) { pulse(px, py, 'miss'); return; }   // missed the board: nothing happens, try again
   d.tried = true;
+  const at = px !== undefined ? [px, py] : project(d.x, d.y, d.z);
   const L = deckLength(), W = L / LW, M = rot(d.yaw, d.pitch, d.roll);
   const clear = d.z + lowest(M, W), nz = M[8];
   if (d.vz < 0 && nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * L) {
     d.catch = true;
     d.vz = Math.min(d.vz, -3.2 * L);    // the foot pushes it down: it plants instead of bouncing
-  } else flash(d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
+    pulse(at[0], at[1], 'hit');
+  } else { flash(d.vz >= 0 ? 'too early' : 'mistimed', 'meh'); pulse(at[0], at[1], 'late'); }
 }
 
 // ---------- physics ----------
@@ -465,8 +467,34 @@ function flash(text, kind) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
 }
+// a ring where you clicked: solar = stomped, grey = too early / late, faint = missed the board
+const pulses = [];
+function pulse(x, y, kind) { pulses.push({ x, y, kind, t: performance.now() }); }
+function drawPulses() {
+  const now = performance.now(), c = hudCtx;
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i], k = (now - p.t) / (p.kind === 'hit' ? 520 : 380);
+    if (k >= 1) { pulses.splice(i, 1); continue; }
+    const e = 1 - Math.pow(1 - k, 3), L = deckLength();
+    const r = L * (p.kind === 'hit' ? 0.12 + 0.5 * e : p.kind === 'miss' ? 0.06 + 0.18 * e : 0.1 + 0.28 * e);
+    c.save();
+    c.globalAlpha = 1 - k;
+    if (p.kind === 'hit') {
+      c.fillStyle = SOLAR; c.globalAlpha = 0.55 * (1 - k);
+      c.beginPath(); c.arc(p.x, p.y, r * 0.8, 0, TWO_PI_); c.fill();   // a flash under the ring
+      c.globalAlpha = 1 - k;
+      c.strokeStyle = INK; c.lineWidth = 5 * (1 - k) + 1; c.beginPath(); c.arc(p.x, p.y, r, 0, TWO_PI_); c.stroke();
+      c.strokeStyle = SOLAR; c.lineWidth = 2.5 * (1 - k) + 0.5; c.beginPath(); c.arc(p.x, p.y, r, 0, TWO_PI_); c.stroke();
+    } else {
+      c.strokeStyle = p.kind === 'miss' ? 'rgba(12,10,8,0.3)' : 'rgba(12,10,8,0.55)';
+      c.lineWidth = p.kind === 'miss' ? 1.5 : 2.5; c.beginPath(); c.arc(p.x, p.y, r, 0, TWO_PI_); c.stroke();
+    }
+    c.restore();
+  }
+}
 function drawAim() {
   hudCtx.clearRect(0, 0, innerWidth, innerHeight);
+  drawPulses();
   if (!press || press.ignore) return;
   hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
