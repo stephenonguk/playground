@@ -56,6 +56,11 @@ const deck = {
   roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0, planPitch: 0,
 };
 let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
+// the Blender fingerboard (?classic brings back the procedural one). Its length runs along z, up is -y, and the
+// wheels bottom out at y = +0.915, in a model that is 9.628 long
+const MODEL = !new URLSearchParams(location.search).has('classic');
+const MODEL_LEN = 9.628, MODEL_WHEEL_Y = 0.915;
+let boardModel, boardTex;
 const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };   // last physics step, so drawing can blend between steps
 const pointer = { x: -1e4, y: -1e4 };
 let press = null, streak = 0, best = +(localStorage.getItem('techdeck-best') || 0), hudCtx, acc = 0, flashTimer;
@@ -167,6 +172,11 @@ function smooth(img) {
 }
 
 // ---------- setup ----------
+function preload() {
+  if (!MODEL) return;
+  boardModel = loadModel('model/fingerboard_lite.obj');
+  boardTex = loadImage('model/fingerboard_lite_tex.png');
+}
 function setup() {
   pixelDensity(Math.min(2, window.devicePixelRatio || 1));
   createCanvas(windowWidth, windowHeight, WEBGL);
@@ -579,12 +589,24 @@ function draw() {
   noStroke();
   drawShadow(d, M, W, L);
 
-  ambientLight(138);
-  directionalLight(172, 170, 164, 0.3, 0.45, -0.85);
+  if (MODEL) { ambientLight(190); directionalLight(96, 94, 90, 0.3, 0.45, -0.85); }   // (the colour and shading are baked into the texture)
+  else { ambientLight(138); directionalLight(172, 170, 164, 0.3, 0.45, -0.85); }
 
   push();
   translate(d.x, d.y, d.z);
   applyMatrix(M[0], M[3], M[6], 0, M[1], M[4], M[7], 0, M[2], M[5], M[8], 0, 0, 0, 0, 1);
+  if (MODEL) {
+    // model axes -> deck axes: length (z) -> x, width (x) -> -y, up (-y) -> z, and the wheels sit where the physics wheels do
+    const sc = L / MODEL_LEN;
+    translate(0, 0, -0.37 * W + MODEL_WHEEL_Y * sc);
+    scale(sc);
+    applyMatrix(0, -1, 0, 0,  0, 0, -1, 0,  1, 0, 0, 0,  0, 0, 0, 1);
+    texture(boardTex); model(boardModel);
+    pop();
+    if (!mipped) { smooth(boardTex); mipped = true; }
+    drawAim();
+    return;
+  }
   scale(W);
 
   texture(gripTex); model(topGeom);
