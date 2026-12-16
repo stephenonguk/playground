@@ -1,10 +1,15 @@
-// ramp logo with a 4-point distortion (corner pin).
-// Move towards a corner and that corner of the logo follows the cursor.
+// ramp logo swinging in 3D with the cursor.
+// The side facing the cursor comes towards you and the far side falls away.
 // Move the cursor off the page to relax back to the logo.
 
 const BG = '#E4F222';        // Ramp Solar
 const INK = '#0C0A08';
-const PAD = 0.08;            // space either side of the logo at rest, as a share of the width
+const PAD = 0.22;            // space either side of the logo at rest, as a share of the width
+const SWING = 56;            // degrees it turns with the cursor left or right
+const TILT = 50;             // degrees it leans with the cursor up or down
+const CORNER = 0.2;          // eases both in the corners, where they stack and thin the letters
+const DEPTH = 0.94;          // camera distance in logo widths: smaller = more extreme perspective
+const TALL = 1.2;             // extra height towards the edges of the page
 const FREQ = 2.0;            // spring speed (Hz)
 const DAMP = 0.68;           // below 1 gives a little overshoot
 
@@ -22,37 +27,56 @@ const TOP = Math.min(...BOX.map(b => b[1]));
 const WIDE = Math.max(...BOX.map(b => b[0] + b[2])) - LEFT;
 const HIGH = Math.max(...BOX.map(b => b[1] + b[3])) - TOP;
 
-let glyphs, corners, pointing = false;
+let glyphs, pointing = false;
+const aim = { x: { v: 0, vel: 0 }, y: { v: 0, vel: 0 } };  // -1 to 1 across and down the page
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
   // every point as a position inside the logo's box, 0 to 1 each way
   glyphs = LOGO.map(d => flatten(d).map(shape => shape.map(([x, y]) => [(x - LEFT) / WIDE, (y - TOP) / HIGH])));
-  settle();
   document.documentElement.addEventListener('pointerleave', () => { pointing = false; });
 }
-function windowResized() { resizeCanvas(windowWidth, windowHeight); settle(); }
+function windowResized() { resizeCanvas(windowWidth, windowHeight); }
 function mouseMoved() { pointing = true; }
 function mouseDragged() { pointing = true; }
 function mousePressed() { pointing = true; }
 
-function settle() { corners = home().map(([x, y]) => ({ x, y, vx: 0, vy: 0 })); }
-
-// the four corners at rest: top left, top right, bottom right, bottom left
-function home() {
+// where each point of the logo lands for a given cursor position
+function view(dx, dy) {
+  const reach = min(1, max(abs(dx), abs(dy)));      // 0 in the middle, 1 at the edges
   const w = min(width, height * WIDE / HIGH) * (1 - 2 * PAD);
-  const h = w * HIGH / WIDE;
-  const x = (width - w) / 2, y = (height - h) / 2;
-  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const h = w * HIGH / WIDE * (1 + TALL * reach);
+  const ease = 1 - CORNER * min(1, abs(dx * dy));
+  const swing = radians(-dx * SWING * ease), tilt = radians(-dy * TILT * ease), camera = DEPTH * w;
+
+  // turn the flat logo in space, then look at it in perspective
+  const turn = (s, t) => {
+    const X = (s - 0.5) * w, Y = (t - 0.5) * h;
+    const y = Y * cos(tilt), lean = Y * sin(tilt);    // lean first, so the corners don't turn into slivers
+    const x = X * cos(swing) - lean * sin(swing);
+    const z = X * sin(swing) + lean * cos(swing);
+    const k = camera / (camera + z);
+    return [x * k, y * k];
+  };
+
+  // fill more of the page the further out the cursor is, leaning its way
+  const box = [turn(0, 0), turn(1, 0), turn(1, 1), turn(0, 1)];
+  const xs = box.map(p => p[0]), ys = box.map(p => p[1]);
+  const left = min(xs), top = min(ys), wide = max(xs) - left, high = max(ys) - top;
+  const scale = lerp(1, min(0.94 * width / wide, 0.94 * height / high), reach);
+  const cx = width / 2 + dx * max(0, 0.94 * width - wide * scale) / 2;
+  const cy = height / 2 + dy * max(0, 0.94 * height - high * scale) / 2;
+
+  return (s, t) => {
+    const [x, y] = turn(s, t);
+    return [cx + (x - left - wide / 2) * scale, cy + (y - top - high / 2) * scale];
+  };
 }
 
-function targets() {
-  if (!pointing) return home();
-  const u = constrain(map(mouseX / width, 0.04, 0.96, 0, 1), 0, 1);
-  const v = constrain(map(mouseY / height, 0.04, 0.96, 0, 1), 0, 1);
-  const reach = min(1, dist(u, v, 0.5, 0.5) * 2);   // nothing in the middle, everything at the edges
-  const share = [(1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v];  // how near each corner is
-  return home().map(([x, y], i) => [lerp(x, mouseX, share[i] * reach), lerp(y, mouseY, share[i] * reach)]);
+function spring(p, to, dt) {
+  const w = TWO_PI * FREQ;
+  p.vel += (w * w * (to - p.v) - 2 * DAMP * w * p.vel) * dt;
+  p.v += p.vel * dt;
 }
 
 // break curves into short straight pieces (straight edges stay straight in perspective)
@@ -78,41 +102,21 @@ function flatten(d) {
   return shapes;
 }
 
-// perspective map from the logo's box (0 to 1) onto the four corners, like After Effects' Corner Pin
-function cornerPin([p0, p1, p2, p3]) {
-  const dx1 = p1.x - p2.x, dx2 = p3.x - p2.x, dx3 = p0.x - p1.x + p2.x - p3.x;
-  const dy1 = p1.y - p2.y, dy2 = p3.y - p2.y, dy3 = p0.y - p1.y + p2.y - p3.y;
-  const den = dx1 * dy2 - dx2 * dy1;
-  const g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den;
-  const a = p1.x - p0.x + g * p1.x, b = p3.x - p0.x + h * p3.x;
-  const c = p1.y - p0.y + g * p1.y, e = p3.y - p0.y + h * p3.y;
-  return (s, t) => {
-    const k = g * s + h * t + 1;
-    return [(a * s + b * t + p0.x) / k, (c * s + e * t + p0.y) / k];
-  };
-}
-
 function draw() {
-  const to = targets();
-  const n = 8, dt = Math.min(deltaTime, 50) / 1000 / n, w = TWO_PI * FREQ;
-  corners.forEach((p, i) => {
-    for (let k = 0; k < n; k++) {
-      p.vx += (w * w * (to[i][0] - p.x) - 2 * DAMP * w * p.vx) * dt;
-      p.vy += (w * w * (to[i][1] - p.y) - 2 * DAMP * w * p.vy) * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-    }
-  });
+  const toX = pointing ? constrain(map(mouseX / width, 0.04, 0.96, -1, 1), -1, 1) : 0;
+  const toY = pointing ? constrain(map(mouseY / height, 0.04, 0.96, -1, 1), -1, 1) : 0;
+  const n = 8, dt = Math.min(deltaTime, 50) / 1000 / n;
+  for (let k = 0; k < n; k++) { spring(aim.x, toX, dt); spring(aim.y, toY, dt); }
 
   background(BG);
-  const pin = cornerPin(corners);
+  const place = view(aim.x.v, aim.y.v);
   const ctx = drawingContext;
   ctx.fillStyle = INK;
   glyphs.forEach(shapes => {
     ctx.beginPath();
     shapes.forEach(shape => {
       shape.forEach(([s, t], i) => {
-        const [x, y] = pin(s, t);
+        const [x, y] = place(s, t);
         ctx[i ? 'lineTo' : 'moveTo'](x, y);
       });
       ctx.closePath();
