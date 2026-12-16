@@ -47,7 +47,8 @@ const el = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const dead = (v, z) => Math.sign(v) * Math.max(0, Math.abs(v) - z);
 
-const SHARE = +new URLSearchParams(location.search).get('share') || DECK_SHARE;   // ?share=0.5 for a close look
+const QUERY = new URLSearchParams(location.search), PREVIEW = QUERY.has('preview');   // ?preview: the front-page tile plays itself
+const SHARE = +QUERY.get('share') || (PREVIEW ? 0.3 : DECK_SHARE);   // ?share=0.5 for a close look
 const deckLength = () => clamp(width * SHARE, 110, 900);
 
 // yaw, pitch, roll -> 3x3 matrix (row-major): Rz * Ry * Rx
@@ -296,6 +297,7 @@ function step(dt) {
 
 function landed(nz) {
   const d = deck;
+  if (PREVIEW) return;
   if (d.catch) {
     streak++;
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
@@ -378,8 +380,21 @@ function drawShadow(M, W, L) {
   gl.enable(gl.DEPTH_TEST);
 }
 
+// the front-page tile: a kickflip every couple of seconds, caught on the way down
+let nextTrick = 1200;
+function autoplay() {
+  const d = deck, L = deckLength();
+  if (!d.air) {
+    if (ready() && millis() > nextTrick) { flick(5 * L * (Math.random() < 0.5 ? 1 : -1), -0.3 * L); nextTrick = millis() + 1800; }
+    return;
+  }
+  const M = rot(d.yaw, d.pitch, d.roll), clear = d.z + lowest(M, L / LW);
+  if (d.vz < 0 && M[8] > Math.cos(14 * Math.PI / 180) && clear < 0.45 * L) tryCatch();
+}
+
 let mipped = false;
 function draw() {
+  if (PREVIEW) autoplay();
   acc += Math.min(deltaTime, 50) / 1000;
   const STEP = 1 / 240;
   while (acc >= STEP) { step(STEP); acc -= STEP; }

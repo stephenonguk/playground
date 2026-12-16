@@ -71,8 +71,8 @@
     .arcade .art { background: var(--solar); }
     .arcade-scale { position: absolute; inset: 0; transform-origin: 50% 50%; }
     .rock .art { background: var(--surface-gray); }
-    .ramptype .art { background: var(--solar); }
-    .arcade iframe, .rock iframe, .ramptype iframe {
+    .techdeck .art { background: var(--surface-gray); }
+    .arcade iframe, .rock iframe, .techdeck iframe {
       position: absolute; top: 0; left: 50%;
       width: 1280px; height: 800px; border: 0;
       transform-origin: 0 0; transform: translateX(calc(-640px * var(--s, 0.35))) scale(var(--s, 0.35));
@@ -131,10 +131,10 @@
         </div>
       </div>
     </a>
-    <a class="tile ramptype" href="ramp-type/" aria-label="Ramp Type">
+    <a class="tile techdeck" href="techdeck/" aria-label="Tech Deck">
       <div class="art">
         <div class="arcade-scale">
-          <iframe src="ramp-type/?preview=4" title="Ramp Type preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
+          <iframe src="techdeck/?preview" title="Tech Deck preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
         </div>
       </div>
     </a>
@@ -152,7 +152,7 @@
 
     // ---------- tiles ----------
     // Fill each square tile with the live preview (drawn at 1280 x 800), centred and cropped.
-    document.querySelectorAll('.arcade .art, .rock .art, .ramptype .art').forEach((art) => {
+    document.querySelectorAll('.arcade .art, .rock .art, .techdeck .art').forEach((art) => {
       const frame = art.querySelector('iframe');
       new ResizeObserver(([e]) => frame.style.setProperty('--s', Math.max(e.contentRect.width / 1280, e.contentRect.height / 800))).observe(art);
     });
