@@ -84,8 +84,9 @@ const GRAPHIC = { x: 0, y: 288, w: 228, h: 735 };   // where the underside graph
 const DECK_BLACK = [17, 16, 15];
 const PEEP_SIZE = 0.92;                              // the peep image across the deck, as a share of its width
 
-function makePeepDeck(base, peep) {
-  const c = scratch(base.width, base.height), x = c.getContext('2d');
+// the board's texture, all black: done once, every peep deck starts from it
+function makeBlackDeck(base) {
+  const c = scratch(base.width, base.height), x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(base.canvas, 0, 0);
   const px = x.getImageData(0, 0, c.width, c.height), d = px.data, W = c.width, G = GRAPHIC;
   for (let k = 0; k < d.length; k += 4) {
@@ -95,17 +96,123 @@ function makePeepDeck(base, peep) {
     if (yellow || wordmark) { d[k] = DECK_BLACK[0]; d[k + 1] = DECK_BLACK[1]; d[k + 2] = DECK_BLACK[2]; }
   }
   x.putImageData(px, 0, 0);
-  const s = GRAPHIC.w * PEEP_SIZE;
+  return c;
+}
+
+// the wheels, in Ramp yellow. The wheels are the model's faces out past the trucks and below the deck: mark where those
+// sit in the texture, then paint whatever is black there (so the metal of the bearings stays metal)
+const WHEELS = [228, 242, 34];   // SOLAR
+function paintWheels(c, g) {
+  const w = c.width, h = c.height, m = scratch(w, h), mx = m.getContext('2d'), x = c.getContext('2d');
+  const uv = i => Array.isArray(g.uvs[0]) ? g.uvs[i] : [g.uvs[2 * i], g.uvs[2 * i + 1]];
+  const onWheel = v => Math.abs(v.x) > 1.25 && Math.abs(Math.abs(v.z) - 2.75) < 0.45 && v.y > 0.07;
+  mx.lineWidth = 3; mx.lineJoin = 'round';        // a little over the edge, so no black creeps in when it is drawn small
+  mx.beginPath();
+  for (const f of g.faces) {
+    if (!f.every(i => onWheel(g.vertices[i]))) continue;
+    f.forEach((i, k) => { const [u, v] = uv(i); mx[k ? 'lineTo' : 'moveTo'](u * w, v * h); });
+    mx.closePath();
+  }
+  mx.fill(); mx.stroke();
+  const mask = mx.getImageData(0, 0, w, h).data, px = x.getImageData(0, 0, w, h), d = px.data;
+  for (let k = 0; k < d.length; k += 4) {
+    if (mask[k + 3] > 100 && d[k] + d[k + 1] + d[k + 2] < 130) { d[k] = WHEELS[0]; d[k + 1] = WHEELS[1]; d[k + 2] = WHEELS[2]; d[k + 3] = 255; }
+  }
+  x.putImageData(px, 0, 0);
+}
+
+// a peep on the black deck. size: the texture's width in px (the quiver's decks are small, so they make do with half).
+// turn: which way up the peep goes. The floor deck's lies the same way round as the Ramp wordmark it replaces, reading
+// across the deck; the quiver's decks stand on end, so theirs reads along it
+function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2) {
+  const k = size / black.width, c = scratch(size, Math.round(black.height * k)), x = c.getContext('2d'), G = GRAPHIC;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(black, 0, 0, c.width, c.height);
+  const s = G.w * PEEP_SIZE * k;
   x.save();
   x.beginPath();
-  x.rect(GRAPHIC.x, GRAPHIC.y, GRAPHIC.w, GRAPHIC.h);
+  x.rect(G.x * k, G.y * k, G.w * k, G.h * k);
   x.clip();
   x.globalCompositeOperation = 'lighten';
-  x.imageSmoothingQuality = 'high';
-  x.translate(GRAPHIC.x + GRAPHIC.w / 2, GRAPHIC.y + GRAPHIC.h / 2);
-  x.rotate(-Math.PI / 2);                            // the same way round as the Ramp wordmark it replaces
+  x.translate((G.x + G.w / 2) * k, (G.y + G.h / 2) * k);
+  x.rotate(turn);
   x.drawImage(peep.canvas, -s / 2, -s / 2, s, s);
   x.restore();
+  return fromCanvas(c);
+}
+
+// ---------- graffiti on the floor ----------
+// The peeps sprayed on the ground, as one see-through picture. The floor shader lights it and wears it away (see
+// FLOOR_PAINT in sketch.js); this only lays it out. Where each one goes, in deck lengths from the middle of the page:
+// x across, y down the page, size, turn (radians), paint: how much of it there is (1: a full coat). Later ones go on top
+const FLOOR_PEEPS = [
+  { name: 'brows', x: -3.0, y: -1.5, size: 2.5, turn: -0.3, paint: 0.6 },
+  { name: 'rainbow', x: 3.0, y: -1.7, size: 2.5, turn: 0.22, paint: 0.6 },
+  { name: 'quiff', x: 3.1, y: 1.5, size: 2.2, turn: 0.3, paint: 0.5 },
+  { name: 'tongue', x: -2.9, y: 1.1, size: 2.1, turn: -0.16, paint: 0.5 },
+  { name: 'sunny', x: 0, y: -0.1, size: 4.1, turn: -0.07, paint: 1 },
+];
+const FLOOR_ART = { w: 10, h: 8, px: 210 };   // the picture: deck lengths across and down, and px to a deck length
+const FLOOR_STRETCH = 1.3;                    // painted taller than it is, like road markings, as you see the floor at a slant
+
+// one peep cut out of its black square, with its black outline (and anything the outline closes in) kept as paint
+function cutPeep(img, size) {
+  const c = scratch(size, size), x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img.canvas, 0, 0, size, size);
+  const px = x.getImageData(0, 0, size, size), d = px.data, n = size * size;
+  const bright = scratch(size, size), bx = bright.getContext('2d', { willReadFrequently: true }), bd = bx.createImageData(size, size);   // the coloured parts alone
+  for (let i = 0; i < n * 4; i += 4) {
+    const v = Math.max(d[i], d[i + 1], d[i + 2]);
+    if (v > 60) { bd.data[i] = d[i]; bd.data[i + 1] = d[i + 1]; bd.data[i + 2] = d[i + 2]; bd.data[i + 3] = 255; }
+  }
+  bx.putImageData(bd, 0, 0);
+  const fat = scratch(size, size), fx = fat.getContext('2d', { willReadFrequently: true }), R = size * 0.024;   // grown all round by the outline's width
+  for (let k = 0; k < 24; k++) fx.drawImage(bright, R * Math.cos(k / 24 * 2 * Math.PI), R * Math.sin(k / 24 * 2 * Math.PI));
+  const f = fx.getImageData(0, 0, size, size).data, out = new Uint8Array(n), todo = [0];
+  out[0] = 1;                                    // fill in from the corner: whatever it cannot reach is the peep
+  while (todo.length) {
+    const i = todo.pop(), X = i % size;
+    for (const j of [X ? i - 1 : -1, X < size - 1 ? i + 1 : -1, i - size, i + size]) {
+      if (j >= 0 && j < n && !out[j] && f[j * 4 + 3] < 128) { out[j] = 1; todo.push(j); }
+    }
+  }
+  for (let i = 0; i < n; i++) d[i * 4 + 3] = out[i] ? f[i * 4 + 3] : 255;
+  x.putImageData(px, 0, 0);
+  return { c, bright };
+}
+
+function makeFloorPeeps(peeps) {                 // peeps: name -> p5.Image
+  const A = FLOOR_ART, c = scratch(A.w * A.px, A.h * A.px), x = c.getContext('2d');
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // the same splats every time
+  x.imageSmoothingQuality = 'high';
+  for (const p of FLOOR_PEEPS) {
+    if (!peeps[p.name]) continue;
+    const S = Math.round(p.size * A.px), { c: cut, bright } = cutPeep(peeps[p.name], S);
+    x.save();
+    x.translate((p.x + A.w / 2) * A.px, (p.y + A.h / 2) * A.px);
+    x.scale(1, FLOOR_STRETCH);
+    x.rotate(p.turn);
+    // overspray: the colours, blurred (shrunk right down and blown back up, as canvas blur is missing in Safari)
+    const tiny = scratch(28, 28), half = scratch(160, 160);
+    tiny.getContext('2d').drawImage(bright, 2, 2, 24, 24);
+    const hx = half.getContext('2d'); hx.imageSmoothingQuality = 'high'; hx.drawImage(tiny, 0, 0, 160, 160);
+    x.globalAlpha = 0.7 * p.paint;
+    x.drawImage(half, -S * 0.585, -S * 0.585, S * 1.17, S * 1.17);
+    x.globalAlpha = p.paint;
+    x.drawImage(cut, -S / 2, -S / 2);
+    // and a few stray splats in its own colours
+    const bx = bright.getContext('2d');
+    for (let k = 0; k < 70; k++) {
+      const a = rnd() * 2 * Math.PI, r = S * (0.3 + 0.28 * rnd()), q = bx.getImageData(Math.floor(rnd() * S), Math.floor(rnd() * S), 1, 1).data;
+      const size = S * (0.0015 + 0.006 * Math.pow(rnd(), 4));
+      if (!q[3]) continue;
+      x.fillStyle = `rgb(${q[0]},${q[1]},${q[2]})`;
+      x.beginPath(); x.arc(r * Math.cos(a), r * Math.sin(a), size, 0, 2 * Math.PI); x.fill();
+    }
+    x.restore();
+  }
   return fromCanvas(c);
 }
 

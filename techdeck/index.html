@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="night">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,7 +8,7 @@
   <link rel="icon" href="../motion-slider/glyph.svg">
   <link rel="stylesheet" href="../lib/solar.css">
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #BFBFBD; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(26,27,29); }
     canvas { display: block; touch-action: none; }
     #hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
     .back { position: fixed; z-index: 5; top: 24px; left: 24px; }
@@ -24,6 +24,12 @@
     #msg.show { opacity: 1; translate: -50% 0; }
     #msg.good { background: var(--solar); color: var(--black); }
     #msg.meh { background: var(--gray-2); color: var(--black); }
+    /* the dark lighting looks (sketch.js, setLook): light type */
+    .night #score { color: #F0EEE8; }
+    .night #score small { color: #A5A39D; }
+    .night #hint { color: #ACAAA4; }
+    .night #hint b { color: #F0EEE8; }
+    .night #msg.bad { background: #F0EEE8; color: var(--black); }
     @media (max-width: 720px) { .back { top: 16px; left: 16px; } #score { top: 20px; right: 18px; } }
   </style>
   <script>
@@ -40,7 +46,7 @@
   <div class="ui" id="msg" role="status"></div>
   <canvas id="hud"></canvas>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
-  <script src="art.js?v=3"></script>
-  <script src="sketch.js?v=24"></script>
+  <script src="art.js?v=7"></script>
+  <script src="sketch.js?v=41"></script>
 </body>
 </html>
