@@ -1,5 +1,7 @@
 // Tech deck.
-// Drag and let go while moving to flick: how fast sets the pop, sideways
+// Press the middle of the board and drag to push it round: it rolls along its length, grips across it, swings
+// round when you push near an end, and coasts when you let go.
+// From the floor, drag and let go while moving to flick: how fast sets the pop, sideways
 // spins it over its long edge (kickflip / heelflip), up and down spins it
 // flat (shove-it). Or press a tail and angle your finger left or right: the
 // tail pops and the board kickflips (one way) or heelflips (the other). Tap a
@@ -27,6 +29,11 @@ const STOMP_PAD = 0.3;         // how far outside the board (in deck lengths) a 
 const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
 const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
 const LAND_TILT = 40;          // landings flatter than this are wheels down and count (stomped or not); steeper is a bail
+const PUSH_GRIP = 16;          // how tightly the board follows a finger pushing it (per second)
+const ROLL_DRAG = 0.9;         // how quickly a rolling board slows along its length (per second): low = it coasts
+const SKID_DRAG = 14;          // how quickly sideways sliding dies (the wheels grip across)
+const PUSH_STEER = 9;          // how quickly a pushed board swings round to roll the way you push
+const TOP_SPEED = 12;          // deck lengths per second, the fastest a push gets it going
 const MIN_FLICK = 2.0;         // deck lengths per second, below which a release does nothing
 const SPIN_BASE = 2.75, SPIN_GAIN = 0.8;   // a sideways drag spins at base + gain x flick speed past the dead zone (a clean kickflip is a sideways flick of about 7)
 const TAIL_SPIN_BASE = 6, TAIL_SPIN_GAIN = 1.2;   // an angled tail flick spins at base + gain x flick speed (a clean kickflip is a flick of about 3)
@@ -230,9 +237,13 @@ function bindInput() {
     if (!ready()) { press = { ignore: true }; return; }
     press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, hist: [[performance.now(), e.clientX, e.clientY]] };
     const zone = zoneAt(e.clientX, e.clientY);
-    if (zone) {                                  // a finger on a tail: it dips, and angling it left / right will kickflip
+    if (zone && zone.tail) {                     // a finger on a tail: it dips, and angling it left / right will kickflip
       press.tail = true; press.end = zone.end;
       deck.grab = { tail: zone.end, lean: 0, held: 0 };
+    } else if (zone) {                           // a finger on the middle: it pins there and pushes the board round
+      const d = deck, rx = zone.g[0] - d.x, ry = zone.g[1] - d.y, cs = Math.cos(d.yaw), sn = Math.sin(d.yaw);
+      press.push = true;
+      deck.push = { ou: rx * cs + ry * sn, ov: -rx * sn + ry * cs, fx: zone.g[0], fy: zone.g[1], fvx: 0, fvy: 0, t: performance.now() };
     }
   });
   addEventListener('pointermove', e => {
@@ -242,13 +253,18 @@ function bindInput() {
     press.cx = e.clientX; press.cy = e.clientY;
     press.hist.push([now, e.clientX, e.clientY]);
     if (press.tail && deck.grab) deck.grab.lean = clamp((e.clientX - press.x) / (0.7 * deckLength()), -1, 1);
+    if (press.push && deck.push) {               // where the finger is on the floor, and how fast it is going
+      const P = deck.push, g = unproject(e.clientX, e.clientY, deck.z), dt = Math.max(0.008, (now - P.t) / 1000);
+      P.fvx += ((g[0] - P.fx) / dt - P.fvx) * 0.5; P.fvy += ((g[1] - P.fy) / dt - P.fvy) * 0.5;
+      P.fx = g[0]; P.fy = g[1]; P.t = now;
+    }
     while (press.hist.length > 2 && now - press.hist[0][0] > 140) press.hist.shift();
   });
   const release = () => {
     const p = press; press = null;
     const held = deck.grab ? deck.grab.held || 0 : 0;
-    deck.grab = null;
-    if (!p || p.ignore) return;
+    deck.grab = null; deck.push = null;
+    if (!p || p.ignore || p.push) return;       // letting go of a push: it just rolls on
     const now = performance.now(), h = p.hist, a = h[0], b = h[h.length - 1];
     if (now - b[0] > 70 || h.length < 2) {      // stopped before letting go: no flick (a tap on a tail pops it, held right down it is an impossible)
       if (p.tail) { if (held >= HOLD_FULL) flick(0, 0, 0, true, p.end, held); else ollie(p.end); }
@@ -259,14 +275,14 @@ function bindInput() {
     if (!launched && p.tail) ollie(p.end);
   };
   addEventListener('pointerup', release);
-  addEventListener('pointercancel', () => { press = null; deck.grab = null; });
-  addEventListener('blur', () => { press = null; deck.grab = null; });
+  addEventListener('pointercancel', () => { press = null; deck.grab = null; deck.push = null; });
+  addEventListener('blur', () => { press = null; deck.grab = null; deck.push = null; });
   addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') reset(); });
 }
 function ready() { return !deck.air && deck.settle > 0.12 && Math.abs(deck.wr) + Math.abs(deck.wp) < 2 && Math.abs(deck.wy) < 6; }
 
 function reset() {
-  Object.assign(deck, { grab: null, lR: 0, lP: 0, flex: 0, flexV: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  Object.assign(deck, { grab: null, push: null, lR: 0, lP: 0, flex: 0, flexV: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   deck.z = restHeight();
   keepPrev();
 }
@@ -313,8 +329,8 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI; d.lR = d.lP = 0;   // drop the lean
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = false;
   d.vz = vz * L;
-  d.vx = clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);
-  d.vy = clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
+  d.vx = 0.7 * d.vx + clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);   // a rolling board keeps most of its roll into the trick
+  d.vy = 0.7 * d.vy + clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
   d.wr = rr; d.wy = ry; d.wp = rp;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.pitch0 = d.pitch; d.planRoll = 0; d.planYaw = 0; d.planPitch = pitchTurns; d.flipped = true;
   return true;
@@ -381,12 +397,12 @@ function overBoard(px, py, pad = STOMP_PAD) {
   return inside >= -pad * L;
 }
 
-// is a finger on one of the tails of the resting board (which end), or not
+// what a finger on the resting board is on: a tail (which end) or the middle (push), or null off the board
 function zoneAt(px, py) {
   if (!overBoard(px, py, 0.1)) return null;
   const d = deck, W = deckLength() / LW, g = unproject(px, py, d.z);
   const ru = (g[0] - d.x) * Math.cos(d.yaw) + (g[1] - d.y) * Math.sin(d.yaw);
-  return Math.abs(ru) > TAIL_ZONE * W ? { tail: true, end: Math.sign(ru) } : null;
+  return Math.abs(ru) > TAIL_ZONE * W ? { tail: true, end: Math.sign(ru) } : { tail: false, g };
 }
 
 // stomp: a click on the board while it is in the air (no point given = the preview playing itself)
@@ -406,6 +422,26 @@ function tryCatch(px, py) {
 }
 
 // ---------- physics ----------
+// a finger pinned on the middle of the board: the spot under it is pulled after the finger. Along the board that
+// just rolls it; across, the wheels resist, so the sideways pull mostly swings the board round (more the further
+// your finger is from the middle), like pushing a real fingerboard about
+function pushBoard(d, dt, L, W, cs, sn, flipped) {
+  const P = d.push, fade = Math.exp(-10 * dt);
+  P.fvx *= fade; P.fvy *= fade;                                    // a finger that stops, stops pushing
+  const px = d.x + P.ou * cs - P.ov * sn, py = d.y + P.ou * sn + P.ov * cs;   // the pinned spot, now
+  let wx = P.fvx + (P.fx - px) * PUSH_GRIP, wy = P.fvy + (P.fy - py) * PUSH_GRIP;   // where it wants to go
+  const sp = Math.hypot(wx, wy), top = TOP_SPEED * L;
+  if (sp > top) { wx *= top / sp; wy *= top / sp; }
+  const along = wx * cs + wy * sn, across = -wx * sn + wy * cs;
+  if (flipped < 0) { d.vx = wx; d.vy = wy; return; }               // grip down: it just slides where it is pushed
+  const lever = P.ou, c = 0.35 * L;                                // a push at the middle skids it; at an end it swings round
+  // it swings round to roll the way you push (like a caster), plus the extra leverage of pushing near an end
+  const toward = along >= 0 ? Math.atan2(across, along) : Math.atan2(-across, -along);
+  const spin = PUSH_STEER * toward * Math.min(1, sp / L) + across * lever / (lever * lever + c * c);
+  const skid = across * 0.25 * (c * c) / (lever * lever + c * c);
+  d.vx = along * cs - skid * sn; d.vy = along * sn + skid * cs;
+  d.wy = clamp(spin, -14, 14);
+}
 function step(dt) {
   keepPrev();
   const d = deck, L = deckLength(), W = L / LW, g = GRAVITY * L;
@@ -448,8 +484,15 @@ function step(dt) {
   }
   if (!d.catch && !d.air && clear < 0.28 * W) flatten(340, 38, Math.PI);   // a board on the ground settles flat, either way up (no rocking)
   if (touching) {
-    const f = Math.exp(-18 * dt);
-    d.vx *= f; d.vy *= f; d.wy *= Math.exp(-10 * dt);
+    if (flipped < 0) {                           // grip down: no wheels, it just scrubs to a stop
+      const f = Math.exp(-10 * dt); d.vx *= f; d.vy *= f; d.wy *= Math.exp(-10 * dt);
+    } else {                                     // on its wheels: rolls freely along its length, grips across it
+      const vl = d.vx * cs + d.vy * sn, vt = -d.vx * sn + d.vy * cs;
+      const nl = vl * Math.exp(-ROLL_DRAG * dt), nt = vt * Math.exp(-SKID_DRAG * dt);
+      d.vx = nl * cs - nt * sn; d.vy = nl * sn + nt * cs;
+      d.wy *= Math.exp(-6 * dt);
+    }
+    if (d.push && !d.air) pushBoard(d, dt, L, W, cs, sn, flipped);
     d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
   } else d.settle = 0;
 
@@ -467,7 +510,6 @@ function step(dt) {
 function landed(nz) {
   const d = deck, wheelsDown = nz > Math.cos(LAND_TILT * Math.PI / 180);
   if (d.catch) d.flexV += 40;                                // planted: the board bows once more
-  if (d.catch || wheelsDown) groundPulse(d.x, d.y, d.yaw);   // arcs ripple out from the wheels
   if (PREVIEW) return;
   // what it actually did in the air (no plan: the spin is real)
   const t = (d.roll - d.roll0) / TWO_PI_, startOver = Math.abs(Math.round(d.roll0 / Math.PI)) % 2 === 1;
@@ -510,39 +552,11 @@ function flash(text, kind) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
 }
-// a landing: two small solar arcs ripple out from each wheel, flat on the floor in perspective (drawn on the 2D HUD: cheap)
-const groundPulses = [];
-function groundPulse(x, y, yaw) { groundPulses.push({ x, y, yaw, t: performance.now() }); }
-const ARC_MS = 360, ARC_SPAN = 0.42;   // how long the arcs last; half their sweep, in radians
-function drawDashes() {
-  const now = performance.now(), c = hudCtx, W = deckLength() / LW;
-  c.save(); c.strokeStyle = SOLAR; c.lineCap = 'round';
-  for (let i = groundPulses.length - 1; i >= 0; i--) {
-    const p = groundPulses[i], k = (now - p.t) / ARC_MS;
-    if (k >= 1) { groundPulses.splice(i, 1); continue; }
-    const e = 1 - Math.pow(1 - k, 3), cs = Math.cos(p.yaw), sn = Math.sin(p.yaw);
-    c.globalAlpha = 1 - k; c.lineWidth = 2.5 * (1 - k) + 0.75;
-    c.beginPath();
-    for (const u of [-TRUCK_U, TRUCK_U]) for (const v of [-WHEEL_V, WHEEL_V]) {
-      const cx = p.x + (u * cs - v * sn) * W, cy = p.y + (u * sn + v * cs) * W;   // the wheel, on the floor
-      const out = Math.atan2(v, u) + p.yaw;                                      // facing away from the board
-      for (const [r, span] of [[0.78 + 0.22 * e, ARC_SPAN], [0.98 + 0.3 * e, ARC_SPAN * 0.75]]) {   // inner and outer arc, in deck widths (far enough out to clear the deck)
-        for (let s = 0; s <= 8; s++) {
-          const a = out + span * (s / 4 - 1), q = project(cx + Math.cos(a) * r * W, cy + Math.sin(a) * r * W, 0);
-          if (s === 0) c.moveTo(q[0], q[1]); else c.lineTo(q[0], q[1]);
-        }
-      }
-    }
-    c.stroke();
-  }
-  c.restore();
-}
 let aimDrawn = false;
 function drawAim() {
   const show = press && !press.ignore;
-  if (aimDrawn) hudCtx.clearRect(0, 0, innerWidth, innerHeight);   // only touch the HUD when something is on it
-  aimDrawn = !!show || groundPulses.length > 0;
-  drawDashes();
+  if (aimDrawn) hudCtx.clearRect(0, 0, innerWidth, innerHeight);   // only touch the HUD when the aim line is up
+  aimDrawn = !!show;
   if (!show) return;
   hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
@@ -616,7 +630,8 @@ function draw() {
     pointer.moved = false;
     let cur = '';
     if (deck.air) cur = !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
-    else if (ready()) { const z = zoneAt(pointer.x, pointer.y); if (z) cur = 'pointer'; }
+    else if (deck.push) cur = 'grabbing';
+    else if (ready()) { const z = zoneAt(pointer.x, pointer.y); if (z) cur = z.tail ? 'pointer' : 'grab'; }
     if (cur !== lastCursor) { document.documentElement.style.cursor = cur; lastCursor = cur; }
   }
   clear();
