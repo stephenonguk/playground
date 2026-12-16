@@ -235,7 +235,7 @@ function bindInput() {
     if (e.button > 0 || (e.target.closest && e.target.closest('a'))) return;
     if (deck.air) { tryCatch(e.clientX, e.clientY); press = { ignore: true }; return; }
     if (!ready()) { press = { ignore: true }; return; }
-    press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, hist: [[performance.now(), e.clientX, e.clientY]] };
+    press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, t0: performance.now(), flipped: onBack(), hist: [[performance.now(), e.clientX, e.clientY]] };
     const zone = zoneAt(e.clientX, e.clientY);
     if (zone && zone.tail) {                     // a finger on a tail: it dips, and angling it left / right will kickflip
       press.tail = true; press.end = zone.end;
@@ -264,15 +264,19 @@ function bindInput() {
     const p = press; press = null;
     const held = deck.grab ? deck.grab.held || 0 : 0;
     deck.grab = null; deck.push = null;
-    if (!p || p.ignore || p.push) return;       // letting go of a push: it just rolls on
+    if (!p || p.ignore) return;
     const now = performance.now(), h = p.hist, a = h[0], b = h[h.length - 1];
+    if (p.flipped && now - p.t0 < 350 && Math.hypot(p.cx - p.x, p.cy - p.y) < 10) { bop(); return; }   // a quick tap on a board lying on its back
+    if (p.push) return;                         // letting go of a push: it just rolls on
     if (now - b[0] > 70 || h.length < 2) {      // stopped before letting go: no flick (a tap on a tail pops it, held right down it is an impossible)
+      if (p.flipped) { bop(); return; }
       if (p.tail) { if (held >= HOLD_FULL) flick(0, 0, 0, true, p.end, held); else ollie(p.end); }
       return;
     }
     const dt = Math.max(16, b[0] - a[0]) / 1000;
     const launched = flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt, p.tail ? TAIL_FLICK : MIN_FLICK, p.tail, p.end, held);
-    if (!launched && p.tail) ollie(p.end);
+    if (!launched && p.flipped) bop();
+    else if (!launched && p.tail) ollie(p.end);
   };
   addEventListener('pointerup', release);
   addEventListener('pointercancel', () => { press = null; deck.grab = null; deck.push = null; });
@@ -327,7 +331,7 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
     for (let k = 0; k < 4; k++) { rp = pitchTurns * TWO_PI_ / air; air = flightTime(vz * L, rr, ry, rp); }
   }
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI; d.lR = d.lP = 0;   // drop the lean
-  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = false;
+  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = false; d.bop = false;
   d.vz = vz * L;
   d.vx = 0.7 * d.vx + clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);   // a rolling board keeps most of its roll into the trick
   d.vy = 0.7 * d.vy + clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
@@ -336,11 +340,24 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   return true;
 }
 
+const onBack = () => Math.abs(Math.round(deck.roll / Math.PI)) % 2 === 1;
+
+// a bop on a board lying on its back: it hops and turns over to land wheels down again
+function bop() {
+  const d = deck, L = deckLength(), vz = 2.6;
+  d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI; d.lR = d.lP = 0;
+  let air = 2 * vz / GRAVITY, rr = 0;
+  for (let k = 0; k < 4; k++) { rr = Math.PI / air; air = flightTime(vz * L, rr, 0, 0); }
+  d.air = true; d.catch = false; d.tried = true; d.settle = 0; d.ollie = false; d.bop = true;
+  d.vz = vz * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = rr; d.wy = 0; d.wp = 0;
+  d.roll0 = d.roll; d.yaw0 = d.yaw; d.pitch0 = d.pitch; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0; d.flipped = false;
+}
+
 // tap a tail: that end slaps down and the board pops straight up, rocking level again
 function ollie(end) {
   const d = deck, L = deckLength();
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI + end * 0.3; d.lR = d.lP = 0;
-  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true;
+  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true; d.bop = false;
   d.vz = 3.4 * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0; d.flipped = false;
 }
@@ -550,6 +567,7 @@ function landed(nz) {
   const d = deck, wheelsDown = nz > Math.cos(LAND_TILT * Math.PI / 180);
   if (d.catch) d.flexV += 40;                                // planted: the board bows once more
   if (PREVIEW) return;
+  if (d.bop) { d.bop = false; if (wheelsDown) flash('flipped back', 'good'); return; }   // not a trick: no streak either way
   // what it actually did in the air (no plan: the spin is real)
   const t = (d.roll - d.roll0) / TWO_PI_, startOver = Math.abs(Math.round(d.roll0 / Math.PI)) % 2 === 1;
   const nr = d.flipped ? Math.round(t * 2) / 2 : 0, ny = d.flipped ? Math.round((d.yaw - d.yaw0) / Math.PI) : 0, np = d.planPitch;
