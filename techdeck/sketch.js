@@ -282,7 +282,6 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   d.vy = clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
   d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = pitchTurns * TWO_PI_ / air;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves; d.planPitch = pitchTurns;
-  el('hint').classList.add('gone');
   return true;
 }
 
@@ -293,7 +292,6 @@ function ollie(end) {
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true;
   d.vz = 3.4 * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0;
-  el('hint').classList.add('gone');
 }
 
 // the other way: where on the ground (at height z) is a screen point?
