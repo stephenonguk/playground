@@ -60,8 +60,8 @@ let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
 // wheels bottom out at y = +0.915, in a model that is 9.628 long
 const MODEL = !new URLSearchParams(location.search).has('classic');
 const MODEL_LEN = 9.628, MODEL_WHEEL_Y = 0.915;
-let boardModel, boardTex, floorTex, baseY, bentGid = 0, bentAmp = 0;
-const FLOOR_UNITS = 100;   // the floor render covers 100 model units (a board is 9.6 long)
+let boardModel, boardTex, baseY, bentGid = 0, bentAmp = 0;
+const FLOOR = [191, 191, 189];   // flat floor grey (about 25%)
 const FLEX_K = 900, FLEX_C = 26;   // the deck's bend springs back: about 5 swings a second, dying out in a quarter of a second
 const FLEX_MAX = 0.5;              // model units the middle dips at full bend (the model is 9.6 long)
 const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, flex: 0 };   // last physics step, so drawing can blend between steps
@@ -93,7 +93,8 @@ function lowest(M, W) {
   }
   return low * W;
 }
-const restHeight = () => -lowest(rot(0, 0, 0), deckLength() / LW);
+let restL = -1, restZ = 0;
+const restHeight = () => { const L = deckLength(); if (L !== restL) { restL = L; restZ = -lowest(rot(0, 0, 0), L / LW); } return restZ; };   // (cached: it only changes with the page size)
 
 // ---------- geometry ----------
 function makeGeometry() {
@@ -176,7 +177,7 @@ function smooth(img) {
 
 // bow the model: the middle dips and the ends lift, while the wheels stay where they are
 function bendModel(f) {
-  const amp = Math.round(clamp(f, -0.6, 1.4) * FLEX_MAX * 200) / 200;
+  const amp = Math.round(clamp(f, -0.6, 1.4) * FLEX_MAX * 60) / 60;   // coarse steps: each change re-uploads the model
   if (amp === bentAmp) return;
   const v = boardModel.vertices;
   if (!baseY) baseY = Float32Array.from(v, p => p.y);
@@ -190,14 +191,14 @@ function bendModel(f) {
 }
 
 // ---------- setup ----------
+p5.disableFriendlyErrors = true;   // p5's argument checks cost a lot every frame
 function preload() {
-  floorTex = loadImage('model/floor.jpg');
   if (!MODEL) return;
   boardModel = loadModel('model/fingerboard_lite.obj');
   boardTex = loadImage('model/fingerboard_lite_tex.png');
 }
 function setup() {
-  pixelDensity(Math.min(2, window.devicePixelRatio || 1));
+  pixelDensity(Math.min(1.5, window.devicePixelRatio || 1));   // 1.5 is sharp enough and much lighter than 2 on retina
   createCanvas(windowWidth, windowHeight, WEBGL);
   setAttributes('antialias', true);
   noStroke();
@@ -234,7 +235,7 @@ function bindInput() {
     }
   });
   addEventListener('pointermove', e => {
-    pointer.x = e.clientX; pointer.y = e.clientY;
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.moved = true;
     if (!press || press.ignore) return;
     const now = performance.now();
     press.cx = e.clientX; press.cy = e.clientY;
@@ -337,13 +338,16 @@ function fits(z0, vz) {
   return project(deck.x, deck.y, peak + 0.45 * L)[1] >= Math.max(24, height * 0.06);
 }
 // the highest the board may rest on the page, so even the smallest pop stays in view
+let topKey = '', topVal = 0;
 function topLimit() {
+  const key = width + 'x' + height; if (key === topKey) return topVal;   // only changes with the page size
   const L = deckLength(), peak = restHeight() + (POP_MIN * L) ** 2 / (2 * GRAVITY * L), floor = Math.max(24, height * 0.06);
   let lo = -height, hi = height;                      // project() rises as y falls, so search for where it crosses the floor
   for (let i = 0; i < 14; i++) {
     const mid = (lo + hi) / 2;
     if (project(0, mid, peak + 0.45 * L)[1] >= floor) hi = mid; else lo = mid;
   }
+  topKey = key; topVal = hi;
   return hi;
 }
 
@@ -383,19 +387,16 @@ function zoneAt(px, py) {
 // stomp: a click on the board while it is in the air (no point given = the preview playing itself)
 function tryCatch(px, py) {
   const d = deck; if (!d.air || d.tried) return;
-  if (px !== undefined && !overBoard(px, py)) { pulse(px, py, 'miss'); return; }   // missed the board: nothing happens, try again
+  if (px !== undefined && !overBoard(px, py)) return;   // missed the board: nothing happens, try again
   d.tried = true;
-  const at = px !== undefined ? [px, py] : project(d.x, d.y, d.z);
   const L = deckLength(), W = L / LW, M = rot(d.yaw, d.pitch, d.roll);
   const clear = d.z + lowest(M, W), nz = M[8];
   if (d.vz < 0 && nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * L) {
     d.catch = true;
     d.vz = Math.min(d.vz, -3.2 * L);    // the foot pushes it down: it plants instead of bouncing
-    pulse(at[0], at[1], 'hit');
     d.flexV += 26;                      // the foot comes down: the deck starts to bow
   } else {
     flash(nz <= 0 ? 'grip side down' : nz <= Math.cos(CATCH_TILT * Math.PI / 180) ? 'not flat yet' : d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
-    pulse(at[0], at[1], 'late');
   }
 }
 
@@ -500,9 +501,6 @@ function flash(text, kind) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
 }
-// a ring where you clicked: solar = stomped, grey = too early / late, faint = missed the board
-const pulses = [];
-function pulse(x, y, kind) { pulses.push({ x, y, kind, t: performance.now() }); }
 const groundPulses = [];
 function groundPulse(x, y) { groundPulses.push({ x, y, t: performance.now() }); }
 // the ring on the floor under the board when a stomp plants: one thin ring that spreads and fades (drawn in the scene, so the board sits on top of it)
@@ -524,32 +522,12 @@ function drawFloorRings(L) {
   }
   gl.enable(gl.DEPTH_TEST);
 }
-function drawPulses() {
-  const now = performance.now(), c = hudCtx;
-  for (let i = pulses.length - 1; i >= 0; i--) {
-    const p = pulses[i], k = (now - p.t) / (p.kind === 'hit' ? 520 : 380);
-    if (k >= 1) { pulses.splice(i, 1); continue; }
-    const e = 1 - Math.pow(1 - k, 3), L = deckLength();
-    const r = L * (p.kind === 'hit' ? 0.12 + 0.5 * e : p.kind === 'miss' ? 0.06 + 0.18 * e : 0.1 + 0.28 * e);
-    c.save();
-    c.globalAlpha = 1 - k;
-    if (p.kind === 'hit') {
-      c.fillStyle = SOLAR; c.globalAlpha = 0.55 * (1 - k);
-      c.beginPath(); c.arc(p.x, p.y, r * 0.8, 0, TWO_PI_); c.fill();   // a flash under the ring
-      c.globalAlpha = 1 - k;
-      c.strokeStyle = INK; c.lineWidth = 5 * (1 - k) + 1; c.beginPath(); c.arc(p.x, p.y, r, 0, TWO_PI_); c.stroke();
-      c.strokeStyle = SOLAR; c.lineWidth = 2.5 * (1 - k) + 0.5; c.beginPath(); c.arc(p.x, p.y, r, 0, TWO_PI_); c.stroke();
-    } else {
-      c.strokeStyle = p.kind === 'miss' ? 'rgba(12,10,8,0.3)' : 'rgba(12,10,8,0.55)';
-      c.lineWidth = p.kind === 'miss' ? 1.5 : 2.5; c.beginPath(); c.arc(p.x, p.y, r, 0, TWO_PI_); c.stroke();
-    }
-    c.restore();
-  }
-}
+let aimDrawn = false;
 function drawAim() {
-  hudCtx.clearRect(0, 0, innerWidth, innerHeight);
-  drawPulses();
-  if (!press || press.ignore) return;
+  const show = press && !press.ignore;
+  if (aimDrawn) hudCtx.clearRect(0, 0, innerWidth, innerHeight);   // only touch the HUD when the aim line is up
+  aimDrawn = !!show;
+  if (!show) return;
   hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
   hudCtx.beginPath(); hudCtx.moveTo(press.x, press.y); hudCtx.lineTo(press.cx, press.cy); hudCtx.stroke();
@@ -581,7 +559,7 @@ function drawShadow(d, M, W, L) {
   cx /= hull.length; cy /= hull.length;
 
   const h = clamp((d.z + lowest(M, W)) / (1.6 * L), 0, 1);   // 0 on the ground, 1 high up
-  const spread = 0.05 + 0.32 * h, strength = 0.3 - 0.16 * h, layers = 10;
+  const spread = 0.05 + 0.32 * h, strength = 0.3 - 0.16 * h, layers = 6;
   const each = 1 - Math.pow(1 - strength, 1 / layers);       // so the middle adds up to `strength`
   const gl = drawingContext;
   gl.disable(gl.DEPTH_TEST);
@@ -607,7 +585,7 @@ function autoplay() {
   if (d.vz < 0 && M[8] > Math.cos(14 * Math.PI / 180) && clear < 0.45 * L) tryCatch();   // (no pointer: the preview stomps for itself)
 }
 
-let mipped = false;
+let mipped = false, lastCursor = '';
 const STEP = 1 / 240;
 function draw() {
   if (PREVIEW) autoplay();
@@ -618,14 +596,15 @@ function draw() {
   const d = {};   // where to draw it: between the last two physics steps, so motion stays smooth at any frame rate
   for (const k in prev) d[k] = prev[k] + (deck[k] - prev[k]) * a;
   const M = rot(d.yaw, d.pitch, d.roll);
-  let cur = '';
-  if (!PREVIEW) {
+  if (!PREVIEW && (pointer.moved || deck.air || frameCount % 6 === 0)) {   // the hand cursor: test the board only when something changed
+    pointer.moved = false;
+    let cur = '';
     if (deck.air) cur = !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
     else if (ready()) { const z = zoneAt(pointer.x, pointer.y); if (z) cur = 'pointer'; }
+    if (cur !== lastCursor) { document.documentElement.style.cursor = cur; lastCursor = cur; }
   }
-  document.documentElement.style.cursor = cur;
   clear();
-  background(187, 186, 181);   // the floor's average colour, so the far edge of the floor fades into it
+  background(FLOOR);   // the floor is just the background: a flat grey surface
 
   const fov = FOV, D = (height / 2) / Math.tan(fov / 2), tilt = VIEW_TILT * Math.PI / 180;
   perspective(fov, width / height, D * 0.1, D * 10);
@@ -633,7 +612,6 @@ function draw() {
 
   noLights();
   noStroke();
-  push(); texture(floorTex); plane(FLOOR_UNITS * L / MODEL_LEN, FLOOR_UNITS * L / MODEL_LEN); pop();   // the floor from the Blender file
   drawShadow(d, M, W, L);
   drawFloorRings(L);
 
@@ -652,7 +630,7 @@ function draw() {
     bendModel(d.flex);
     texture(boardTex); model(boardModel);
     pop();
-    if (!mipped) { smooth(boardTex); smooth(floorTex); mipped = true; }
+    if (!mipped) { smooth(boardTex); mipped = true; }
     drawAim();
     return;
   }
@@ -673,6 +651,6 @@ function draw() {
   }
   pop();
 
-  if (!mipped) { smooth(gripTex); smooth(underTex); smooth(floorTex); mipped = true; }
+  if (!mipped) { smooth(gripTex); smooth(underTex); mipped = true; }
   drawAim();
 }
