@@ -487,15 +487,63 @@ function step(dt) {
 
 // off one edge of the page, back on the opposite one (left / right and top / bottom). Worked out on the screen,
 // where the board sits on the floor, so it reappears at the same height (or across) it left at, whatever the perspective
+const EXIT_PX = 1100;   // px/s: a board hanging over an edge is hurried off at least this fast
+const NEAR_EDGE = 0.1;  // within this much of the page from an edge, a board rolling that way is hurried off
+// how far the board reaches on the screen from its middle, at this spot (it is smaller further up the page)
+function reach(x, y, yaw, L, rest) {
+  const c = Math.cos(yaw) * 0.5 * L, s = Math.sin(yaw) * 0.5 * L, a = project(x + c, y + s, rest), b = project(x - c, y - s, rest);
+  const m = project(x, y, rest), w = 0.12 * L * Math.abs(project(x + L, y, rest)[0] - m[0]) / L;   // plus the board's width
+  return [Math.abs(a[0] - b[0]) / 2 + w, Math.abs(a[1] - b[1]) / 2 + w];
+}
 function wrap(d, L) {
-  const rest = restHeight(), m = 0.62 * L, s = project(d.x, d.y, rest);   // m: far enough out that the board has fully gone
+  const rest = restHeight(), s = project(d.x, d.y, rest), h = reach(d.x, d.y, d.yaw, L, rest);
   let sx = s[0], sy = s[1];
-  if (sx > width + m && d.vx > 0) sx -= width + 2 * m; else if (sx < -m && d.vx < 0) sx += width + 2 * m;
-  if (sy > height + m && d.vy > 0) sy -= height + 2 * m; else if (sy < -m && d.vy < 0) sy += height + 2 * m;
-  if (sx === s[0] && sy === s[1]) return;
-  const g = unproject(sx, sy, rest);
+  const hang = sx + h[0] > width || sx - h[0] < 0 || sy + h[1] > height || sy - h[1] < 0;
+  const bx = h[0] + NEAR_EDGE * width, by = h[1] + NEAR_EDGE * height;   // close to an edge
+  const near = sx + bx > width || sx - bx < 0 || sy + by > height || sy - by < 0;
+  if (near && !d.push && !d.air) {                     // heading off (or over the edge): hurry it on out, never hang there
+    const v = project(d.x + d.vx * 0.01, d.y + d.vy * 0.01, rest), dx = v[0] - sx, dy = v[1] - sy;
+    const moving = Math.hypot(dx, dy) > 0.4;           // (over 40 px/s: really on its way, not just settling)
+    const leaving = moving && ((sx + bx > width && dx > 0) || (sx - bx < 0 && dx < 0) || (sy + by > height && dy > 0) || (sy - by < 0 && dy < 0));
+    if (hang && Math.hypot(d.vx, d.vy) < 0.05 * L) {      // stopped dead over the edge: push it off (screen down = world +y)
+      const dir = d.natSp === -1 ? -1 : 1;             // (or, if it was just arriving, on in)
+      d.natSp = dir > 0 ? 0 : -1;
+      d.vx = dir * (sx + h[0] > width ? L : sx - h[0] < 0 ? -L : 0);
+      d.vy = dir * (sy + h[1] > height ? L : sy - h[1] < 0 ? -L : 0);
+      const p = project(d.x + d.vx * 0.01, d.y + d.vy * 0.01, rest), px = Math.hypot(p[0] - sx, p[1] - sy) / 0.01 || 1;
+      d.vx *= EXIT_PX / px; d.vy *= EXIT_PX / px;
+    } else if (leaving) {
+      const px = Math.hypot(dx, dy) / 0.01;
+      if (px < EXIT_PX) {
+        if (d.natSp === undefined || d.natSp === -1) d.natSp = px;   // its own speed on the screen, for the way back in
+        d.vx *= EXIT_PX / px; d.vy *= EXIT_PX / px;
+      }
+    }
+  } else if (!near) d.natSp = undefined;
+  // fully gone (its whole outline off the page)? over to just out of sight on the opposite side
+  let ax = 0, ay = 0;
+  if (sx - h[0] > width) ax = 1; else if (sx + h[0] < 0) ax = -1;     // ax / ay = 1: comes back in at the left / top
+  if (sy - h[1] > height) ay = 1; else if (sy + h[1] < 0) ay = -1;
+  if (!ax && !ay) return;
+  let g = [d.x, d.y];
+  for (let i = 0; i < 2; i++) {                        // twice: the board's size on screen is different over there
+    const t = i ? reach(g[0], g[1], d.yaw, L, rest) : h;
+    if (ax) sx = ax > 0 ? -t[0] : width + t[0];
+    if (ay) sy = ay > 0 ? -t[1] : height + t[1];
+    g = unproject(sx, sy, rest);
+  }
   d.x = g[0]; d.y = g[1]; prev.x = d.x; prev.y = d.y;   // (no smear across the page between frames)
   d.push = null;                                       // a push lets go when the board leaves the page
+  if (d.air) return;
+  // back in at its own speed, but always enough to come fully onto the page
+  const t = reach(d.x, d.y, d.yaw, L, rest);
+  const tx = ax ? (ax > 0 ? 1.3 * t[0] : width - 1.3 * t[0]) : sx, ty = ay ? (ay > 0 ? 1.3 * t[1] : height - 1.3 * t[1]) : sy;
+  const goal = unproject(tx, ty, rest), dist = Math.hypot(goal[0] - d.x, goal[1] - d.y);
+  const flippedNow = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1, drag = flippedNow ? 10 : ROLL_DRAG;
+  const sp = Math.hypot(d.vx, d.vy) || 1, q = project(d.x + d.vx * 0.01, d.y + d.vy * 0.01, rest);
+  const pxNow = Math.hypot(q[0] - sx, q[1] - sy) / 0.01 || 1;      // the same speed on the screen as it left with
+  const want = Math.max(d.natSp > 0 ? sp * d.natSp / pxNow : 0, dist * drag * 2);
+  d.vx *= want / sp; d.vy *= want / sp; d.natSp = -1;   // -1: arriving, no hurrying until it is fully on
 }
 
 function landed(nz) {
