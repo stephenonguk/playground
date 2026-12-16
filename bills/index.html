@@ -18,43 +18,52 @@
       src: url("../fonts/PirataOne-dollar.woff2") format("woff2");
       font-display: block;
     }
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #E4F222; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0c08; }
     body { display: grid; place-items: center; height: 100dvh; }
     canvas { display: block; touch-action: none; }
 
-    /* Coin amount slider: 💸 (fewest coins) to 🤑 (most). Sits straight on
-       the page colour; the knob is filled with it too. */
-    body { --bg: #E4F222; }
+    /* Coin amount slider: 💸 (fewest coins) to 🤑 (most), as a glowing
+       phosphor control: a dashed yellow track and a square block knob. */
+    body { --bg: #0b0c08; --y: #E4F222; }
+    html, body { background: var(--bg); }
     .amount {
       position: fixed; left: 50%; bottom: max(24px, 5vh); transform: translateX(-50%);
-      display: flex; align-items: center; gap: 0.22em;
-      font: 500 clamp(30px, 7vw, 64px)/1 "InterV", system-ui, sans-serif; color: #000;
+      display: flex; align-items: center; gap: 0.3em;
+      font: 500 clamp(30px, 7vw, 64px)/1 "InterV", system-ui, sans-serif; color: var(--y);
       user-select: none; -webkit-user-select: none;
+      z-index: 2147483001; /* above the phosphor haze, so it stays crisp */
     }
     .amount span { padding-bottom: 0.04em; }
-    .amount .emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.25em; padding: 0; }
+    .amount .emoji {
+      font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.1em; padding: 0;
+      filter: grayscale(1) contrast(1.6) sepia(1) hue-rotate(22deg) saturate(4) brightness(1.1) drop-shadow(0 0 6px rgba(228, 242, 34, 0.6));
+      image-rendering: pixelated;
+    }
     .amount input {
       -webkit-appearance: none; appearance: none; margin: 0; background: transparent;
       font-size: inherit; padding: 0;
-      width: 7.2em; height: 1.04em; cursor: pointer; touch-action: none;
+      width: 7.2em; height: 1em; cursor: pointer; touch-action: none;
+      filter: drop-shadow(0 0 4px rgba(228, 242, 34, 0.8)) drop-shadow(0 0 14px rgba(228, 242, 34, 0.35));
     }
     .amount input:focus { outline: none; }
     .amount input::-webkit-slider-runnable-track {
-      height: 0.27em; background: #000; border-radius: 0.135em;
+      height: 0.16em;
+      background: repeating-linear-gradient(90deg, var(--y) 0 0.24em, transparent 0.24em 0.36em);
     }
     .amount input::-moz-range-track {
-      height: 0.27em; background: #000; border-radius: 0.135em;
+      height: 0.16em;
+      background: repeating-linear-gradient(90deg, var(--y) 0 0.24em, transparent 0.24em 0.36em);
     }
     .amount input::-webkit-slider-thumb {
       -webkit-appearance: none; appearance: none; box-sizing: border-box;
-      width: 1.04em; height: 1.04em; margin-top: -0.385em; border-radius: 50%;
-      background: var(--bg); border: 0.11em solid #000;
+      width: 0.62em; height: 0.9em; margin-top: -0.37em; border-radius: 0;
+      background: var(--y); border: 0;
     }
     .amount input::-moz-range-thumb {
-      box-sizing: border-box; width: 1.04em; height: 1.04em; border-radius: 50%;
-      background: var(--bg); border: 0.11em solid #000;
+      box-sizing: border-box; width: 0.62em; height: 0.9em; border-radius: 0;
+      background: var(--y); border: 0;
     }
-    .amount input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 0.08em #fff; }
+    .amount input:focus-visible::-webkit-slider-thumb { outline: 0.06em dashed var(--y); outline-offset: 0.08em; }
   </style>
 </head>
 <body>
@@ -64,6 +73,7 @@
     <span class="emoji" aria-hidden="true">🤑</span>
   </label>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
+  <script src="../lib/phosphor.js"></script>
   <script src="sketch.js?v=33"></script>
 </body>
 </html>
