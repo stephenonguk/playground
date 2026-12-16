@@ -18,7 +18,8 @@
     #score { top: 30px; right: 28px; text-align: right; line-height: 1.5; }
     #score b { font-weight: 400; font-size: 28px; letter-spacing: 0; display: block; }
     #score small { color: var(--hushed); font-size: 11px; }
-    #hint { left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); translate: -50% 0; color: var(--hushed); transition: opacity 0.6s; width: min(92vw, 640px); text-align: center; }
+    #hint { left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); translate: -50% 0; color: var(--hushed); transition: opacity 0.6s; width: min(92vw, 640px); text-align: center; line-height: 1.5; }
+    #hint b { display: block; font-weight: 400; font-size: 22px; letter-spacing: 0.04em; color: var(--black); margin-bottom: 8px; }
     #hint.gone { opacity: 0; }
     #msg { left: 50%; bottom: 16vh; translate: -50% 6px; padding: 9px 14px; background: var(--black); color: #fff; opacity: 0; transition: opacity 0.18s, translate 0.35s var(--out); white-space: nowrap; }
     #msg.show { opacity: 1; translate: -50% 0; }
@@ -36,7 +37,7 @@
     <span>Back</span>
   </a>
   <div class="ui" id="score" aria-live="polite"><b id="streak">00</b><small>best <span id="best">00</span></small></div>
-  <div class="ui" id="hint">flick to flip · press a tail: angle it for a kickflip, diagonal for a varial, hold it down for an impossible · click the board to catch</div>
+  <div class="ui" id="hint"><b>Do a kickflip</b>Click and drag to flip, click the grip to land it.</div>
   <div class="ui" id="msg" role="status"></div>
   <canvas id="hud"></canvas>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
