@@ -1,10 +1,9 @@
 // Tech deck.
 // Drag and let go while moving to flick: how fast sets the pop, sideways
 // spins it over its long edge (kickflip / heelflip), up and down spins it
-// flat (shove-it). Put a finger on the trucks and move to push the board: it
-// picks up speed, then rolls on its wheels. Where your finger sits leans the
-// board, and the lean steers it. Tap a tail (either end) to pop it, or flick from
-// there for a trick. While it is in the air, click the board to stomp it, like
+// flat (shove-it). Or press a tail and angle your finger left or right: the
+// tail pops and the board kickflips (one way) or heelflips (the other). Tap a
+// tail to pop it plain. While it is in the air, click the board to stomp it, like
 // catching a skateboard under your foot. The stomp only works when the board is
 // nearly flat, on its way down and close to the ground, and you only get one
 // try per flick.
@@ -17,11 +16,12 @@ const VIEW_TILT = 52;          // degrees the camera leans back from straight do
 const FOV = 0.62;              // camera field of view, radians
 const TAIL_ZONE = 1.25;        // in deck widths from the middle: past this you are on a tail, before it on the trucks
 const LEAN_TAIL = 14;          // degrees the tail dips while you hold it
-const PUSH_FLICK = 8;          // deck lengths per second: the fling needed to do a trick when you started on the board
-const LEAN_ROLL = 18, LEAN_PITCH = 7;   // degrees the board tips when you press at its edge / its nose
-const STEER = 3.5;             // how hard a lean turns a rolling board
-const TOP_SPEED = 11;          // deck lengths per second, the fastest a push can get it going
-const ROLL_RATE = 3.0;         // how quickly a pushed board loses speed rolling (per second)
+const LEAN_ROLL = 22;          // degrees the board tips sideways while you angle a held tail
+const KICK_ANGLE = 0.55;       // a tail flick this far off the board's length (as sideways share of the flick) is a kickflip
+const TAIL_FLICK = 1.2;
+const HOLD_FULL = 0.4;         // seconds holding a tail all the way down: that is an impossible (the board wraps round the tail)
+const LEAN_FULL = 38;          // degrees the tail dips when it is fully down
+const VARIAL_GAIN = 2.0;       // from a tail, how much more the cursor's up / down spin counts (a diagonal flick = varial)        // deck lengths per second: the gentler flick needed to trick from a tail
 const POP_MIN = 2.8;           // the lowest pop, in deck lengths per second (a flip still fits in the air time)
 const STOMP_PAD = 0.3;         // how far outside the board (in deck lengths) a click still counts as on it
 const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
@@ -52,8 +52,8 @@ function surface(u, v) {
 const deck = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
   yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0,
-  air: false, catch: false, tried: false, settle: 1, grab: null, lR: 0, lP: 0, coast: 0, ollie: false, pushMid: 0, pushDir: 0,
-  roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0,
+  air: false, catch: false, tried: false, settle: 1, grab: null, lR: 0, lP: 0, ollie: false,
+  roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0, planPitch: 0,
 };
 let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
 const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };   // last physics step, so drawing can blend between steps
@@ -199,10 +199,9 @@ function bindInput() {
     if (!ready()) { press = { ignore: true }; return; }
     press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, hist: [[performance.now(), e.clientX, e.clientY]] };
     const zone = zoneAt(e.clientX, e.clientY);
-    if (zone) {                                  // a finger on the board: on the trucks it pushes, on a tail it will pop
-      const g = unproject(e.clientX, e.clientY, deck.z);
-      press.grab = !zone.tail; press.tail = zone.tail; press.end = zone.end;
-      deck.grab = { gx: g[0], gy: g[1], fvx: 0, fvy: 0, t: performance.now(), tail: zone.tail ? zone.end : 0 };   // where it is, how fast it moves
+    if (zone) {                                  // a finger on a tail: it dips, and angling it left / right will kickflip
+      press.tail = true; press.end = zone.end;
+      deck.grab = { tail: zone.end, lean: 0, held: 0 };
     }
   });
   addEventListener('pointermove', e => {
@@ -211,24 +210,21 @@ function bindInput() {
     const now = performance.now();
     press.cx = e.clientX; press.cy = e.clientY;
     press.hist.push([now, e.clientX, e.clientY]);
-    if (press.grab) {
-      const g = unproject(e.clientX, e.clientY, deck.z), f = deck.grab;
-      if (f) {
-        const dt = Math.max(0.008, (now - f.t) / 1000);
-        f.fvx += ((g[0] - f.gx) / dt - f.fvx) * 0.55; f.fvy += ((g[1] - f.gy) / dt - f.fvy) * 0.55;
-        f.gx = g[0]; f.gy = g[1]; f.t = now;
-      }
-    }
+    if (press.tail && deck.grab) deck.grab.lean = clamp((e.clientX - press.x) / (0.7 * deckLength()), -1, 1);
     while (press.hist.length > 2 && now - press.hist[0][0] > 140) press.hist.shift();
   });
   const release = () => {
     const p = press; press = null;
+    const held = deck.grab ? deck.grab.held || 0 : 0;
     deck.grab = null;
     if (!p || p.ignore) return;
     const now = performance.now(), h = p.hist, a = h[0], b = h[h.length - 1];
-    if (now - b[0] > 70 || h.length < 2) { if (p.tail) ollie(p.end); return; }   // stopped before letting go: no flick (a tap on a tail pops it)
+    if (now - b[0] > 70 || h.length < 2) {      // stopped before letting go: no flick (a tap on a tail pops it, held right down it is an impossible)
+      if (p.tail) { if (held >= HOLD_FULL) flick(0, 0, 0, true, p.end, held); else ollie(p.end); }
+      return;
+    }
     const dt = Math.max(16, b[0] - a[0]) / 1000;
-    const launched = flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt, p.grab ? PUSH_FLICK : MIN_FLICK);
+    const launched = flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt, p.tail ? TAIL_FLICK : MIN_FLICK, p.tail, p.end, held);
     if (!launched && p.tail) ollie(p.end);
   };
   addEventListener('pointerup', release);
@@ -239,28 +235,29 @@ function bindInput() {
 function ready() { return !deck.air && deck.settle > 0.12 && Math.abs(deck.wr) + Math.abs(deck.wp) < 2 && Math.abs(deck.wy) < 6; }
 
 function reset() {
-  Object.assign(deck, { grab: null, lR: 0, lP: 0, coast: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  Object.assign(deck, { grab: null, lR: 0, lP: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   deck.z = restHeight();
   keepPrev();
 }
 function keepPrev() { for (const k in prev) prev[k] = deck[k]; }
 
 // how long a launch takes to come back down, counting how the spin lifts the lowest point
-function flightTime(vz, rr, ry) {
+function flightTime(vz, rr, ry, rp = 0) {
   const d = deck, L = deckLength(), W = L / LW, dt = 1 / 240;
-  let z = d.z, v = vz, roll = d.roll, yaw = d.yaw, t = 0;
+  let z = d.z, v = vz, roll = d.roll, yaw = d.yaw, pitch = d.pitch, t = 0;
   while (t < 3) {
-    v -= GRAVITY * L * dt; z += v * dt; roll += rr * dt; yaw += ry * dt; t += dt;
-    if (v < 0 && z + lowest(rot(yaw, d.pitch, roll), W) <= 0) return t;
+    v -= GRAVITY * L * dt; z += v * dt; roll += rr * dt; yaw += ry * dt; pitch += rp * dt; t += dt;
+    if (v < 0 && z + lowest(rot(yaw, pitch, roll), W) <= 0) return t;
   }
   return t;
 }
 
-function flick(pxVx, pxVy, minSpeed = MIN_FLICK) {
+function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held = 0) {
   const d = deck, L = deckLength();
   const ax = pxVx / L, ay = pxVy / L, sp = Math.hypot(ax, ay);
-  if (sp < minSpeed) return false;
-  let vz = clamp(3.0 + 0.3 * sp, 3.0, 5.4);          // deck lengths per second
+  const impossible = fromTail && held >= HOLD_FULL;
+  if (sp < minSpeed && !impossible) return false;
+  let vz = clamp(3.0 + 0.3 * sp, impossible ? 3.6 : 3.0, 5.4);          // deck lengths per second
   while (vz > POP_MIN && !fits(d.z, vz)) vz -= 0.1;   // never pop it off the top of the page
   vz = Math.max(vz, POP_MIN);
   // spins snap to whole turns so the board comes back round flat. A board that
@@ -268,21 +265,23 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK) {
   const raw = clamp(1.3 * dead(ax, 1.2), -16, 16) * 2 * vz / GRAVITY / TWO_PI_;
   const over = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1;
   let turns = over ? (Math.abs(raw) >= 0.3 ? Math.sign(raw) * (Math.floor(Math.abs(raw)) + 0.5) : 0) : Math.round(raw);
-  const rawYaw = clamp(1.1 * dead(ay, 1.2), -13, 13) * 2 * vz / GRAVITY / Math.PI;
+  const rawYaw = clamp(1.1 * (fromTail ? VARIAL_GAIN : 1) * dead(ay, 1.2), -13, 13) * 2 * vz / GRAVITY / Math.PI;
   const halves = Math.round(rawYaw);
+  if (fromTail && turns === 0 && Math.abs(ax) > KICK_ANGLE * sp) turns = Math.sign(ax) * (over ? 0.5 : 1);   // angled off a tail: always at least a kickflip / heelflip
   const slop = Math.round(turns) === turns && turns ? (Math.random() * 2 - 1) * SLOP * Math.sign(turns) : 0;
-  let air = 2 * vz / GRAVITY, rr = 0, ry = 0;
+  const pitchTurns = impossible ? end : 0;           // fully down on the tail: the board wraps round it
+  let air = 2 * vz / GRAVITY, rr = 0, ry = 0, rp = 0;
   for (let k = 0; k < 4; k++) {                      // the spin changes the flight time, which changes the spin
-    rr = (turns + slop) * TWO_PI_ / air; ry = halves * Math.PI / air;
-    air = flightTime(vz * L, rr, ry);
+    rr = (turns + slop) * TWO_PI_ / air; ry = halves * Math.PI / air; rp = pitchTurns * TWO_PI_ / air;
+    air = flightTime(vz * L, rr, ry, rp);
   }
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI; d.lR = d.lP = 0;   // drop the lean
-  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.coast = 0;
+  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = false;
   d.vz = vz * L;
   d.vx = clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);
   d.vy = clamp(pxVy * 0.012, -0.6 * L, 0.6 * L);
-  d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = 0;
-  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves;
+  d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = pitchTurns * TWO_PI_ / air;
+  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves; d.planPitch = pitchTurns;
   el('hint').classList.add('gone');
   return true;
 }
@@ -291,9 +290,9 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK) {
 function ollie(end) {
   const d = deck, L = deckLength();
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI + end * 0.3; d.lR = d.lP = 0;
-  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.coast = 0; d.ollie = true;
+  d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true;
   d.vz = 3.4 * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
-  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0;
+  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0;
   el('hint').classList.add('gone');
 }
 
@@ -346,12 +345,12 @@ function overBoard(px, py, pad = STOMP_PAD) {
   return inside >= -pad * L;
 }
 
-// what is under a finger on the resting board: a tail (which end) or the trucks
+// is a finger on one of the tails of the resting board (which end), or not
 function zoneAt(px, py) {
   if (!overBoard(px, py, 0.1)) return null;
   const d = deck, W = deckLength() / LW, g = unproject(px, py, d.z);
   const ru = (g[0] - d.x) * Math.cos(d.yaw) + (g[1] - d.y) * Math.sin(d.yaw);
-  return Math.abs(ru) > TAIL_ZONE * W ? { tail: true, end: Math.sign(ru) } : { tail: false };
+  return Math.abs(ru) > TAIL_ZONE * W ? { tail: true, end: Math.sign(ru) } : null;
 }
 
 // stomp: a click on the board while it is in the air (no point given = the preview playing itself)
@@ -375,36 +374,16 @@ function step(dt) {
   d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
   d.yaw += d.wy * dt; d.pitch += d.wp * dt; d.roll += d.wr * dt;
 
-  // a finger on the board: it pushes (it can speed the board up but never drags it along),
-  // tips it, and the tip steers it
+  // a finger held on a tail: that end dips, and angling the finger tips the board sideways
   const cs = Math.cos(d.yaw), sn = Math.sin(d.yaw), flipped = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1 ? -1 : 1;
-  let leanR = 0, leanP = 0, pushing = 0;
+  let leanR = 0, leanP = 0;
   if (d.grab && !d.air) {
-    const f = d.grab, fade = Math.exp(-12 * dt);
-    f.fvx *= fade; f.fvy *= fade;                       // a finger that stops moving stops pushing
-    const fs = f.tail ? 0 : Math.hypot(f.fvx, f.fvy);   // (a finger on a tail does not push, it waits to pop)
-    if (fs > 0.15 * L) {
-      const dx = f.fvx / fs, dy = f.fvy / fs, along = d.vx * dx + d.vy * dy;
-      if (fs > along) { const dv = (fs - along) * Math.min(1, 26 * dt); d.vx += dx * dv; d.vy += dy * dv; }
-      pushing = Math.min(1, fs / (1.5 * L));
-      const sp = Math.hypot(d.vx, d.vy), top = TOP_SPEED * L;
-      if (sp > top) { d.vx *= top / sp; d.vy *= top / sp; }
-      d.pushDir = Math.atan2(dy, dx);
-    }
-    const rx = f.gx - d.x, ry = f.gy - d.y, ru = rx * cs + ry * sn, rv = -rx * sn + ry * cs;
-    d.pushMid = clamp(1 - Math.abs(ru) / (0.6 * W), 0, 1);   // 1 pushing at the middle, 0 at the trucks
-    if (f.tail) {
-      leanP = f.tail * LEAN_TAIL * Math.PI / 180;       // the pressed tail dips
-    } else {
-      leanR = -clamp(rv / (0.45 * W), -1, 1) * LEAN_ROLL * Math.PI / 180 * flipped;   // press the right side, the right side dips
-      leanP = clamp(ru / (0.5 * L), -1, 1) * LEAN_PITCH * Math.PI / 180;
-      // pushing a truck sideways swings that end round, like steering a fingerboard
-      d.wy += 40 * (ru / L) * ((-f.fvx * sn + f.fvy * cs) / L) * dt;
-    }
+    d.grab.held += dt;
+    leanP = d.grab.tail * (LEAN_TAIL + (LEAN_FULL - LEAN_TAIL) * clamp(d.grab.held / HOLD_FULL, 0, 1)) * Math.PI / 180;   // the longer you hold, the further down it goes
+    leanR = d.grab.lean * LEAN_ROLL * Math.PI / 180 * flipped;
   }
   d.lR += (leanR - d.lR) * Math.min(1, 18 * dt);
   d.lP += (leanP - d.lP) * Math.min(1, 18 * dt);
-  d.coast = d.grab ? 1 : d.coast * Math.exp(-0.55 * dt);
 
   const flatten = (k, c, spin) => {
     const tr = Math.round(d.roll / spin) * spin + (spin === Math.PI ? d.lR : 0), tp = Math.round(d.pitch / spin) * spin + (spin === Math.PI ? d.lP : 0);
@@ -429,19 +408,8 @@ function step(dt) {
   }
   if (!d.catch && !d.air && clear < 0.28 * W) flatten(340, 38, Math.PI);   // a board on the ground settles flat, either way up (no rocking)
   if (touching) {
-    // on its wheels: it rolls freely along its length and grips across it
-    const vl = d.vx * cs + d.vy * sn, vt = -d.vx * sn + d.vy * cs;
-    const along = ROLL_RATE + (18 - ROLL_RATE) * Math.pow(1 - d.coast, 2), across = d.grab ? 6 : 14;   // a pushed board rolls on, a landed one stops
-    const nl = vl * Math.exp(-along * dt), nt = vt * Math.exp(-across * dt);
-    d.vx = nl * cs - nt * sn; d.vy = nl * sn + nt * cs;
-    // the lean steers it (turn towards the side you press); a push swings it round to roll that way
-    const lean = -d.lR * flipped, steer = Math.abs(lean) > 0.02;
-    if (steer) d.wy += (STEER * lean * nl / L - d.wy) * Math.min(1, 10 * dt);
-    if (pushing > 0 && !steer) {
-      let diff = d.pushDir - d.yaw; diff -= Math.round(diff / Math.PI) * Math.PI;
-      d.wy += (22 * diff - 9 * d.wy) * dt * pushing * d.pushMid;   // (at the trucks the leverage does the turning instead)
-    }
-    if (!d.grab) d.wy *= Math.exp(-10 * dt); else if (!steer && !pushing) d.wy *= Math.exp(-6 * dt);
+    const f = Math.exp(-18 * dt);
+    d.vx *= f; d.vy *= f; d.wy *= Math.exp(-10 * dt);
     d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
   } else d.settle = 0;
 
@@ -459,14 +427,14 @@ function step(dt) {
 function landed(nz) {
   const d = deck;
   if (PREVIEW) return;
-  if (!d.planRoll && !d.planYaw) {          // a plain ollie: nice, but it does not count towards the streak
+  if (!d.planRoll && !d.planYaw && !d.planPitch) {          // a plain ollie: nice, but it does not count towards the streak
     flash(d.catch ? 'ollie' : 'ollie · sloppy', d.catch ? 'good' : 'meh');
     return;
   }
   if (d.catch) {
     streak++;
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
-    flash(trickName(d.planRoll, d.planYaw) + ' · clean', 'good');
+    flash(trickName(d.planRoll, d.planYaw, d.planPitch) + ' · clean', 'good');
   } else if (nz > Math.cos(LAND_TILT * Math.PI / 180)) {
     flash('sketchy', 'meh');
   } else {
@@ -476,7 +444,8 @@ function landed(nz) {
   showScore();
 }
 
-function trickName(nr, ny) {
+function trickName(nr, ny, np = 0) {
+  if (np) return !nr && !ny ? 'impossible' : 'impossible flip';
   if (nr % 1) return 'flip back';
   const r = Math.abs(nr), y = Math.abs(ny), flip = nr > 0 ? 'kickflip' : 'heelflip';
   if (!r) return !y ? 'ollie' : y === 1 ? 'shove-it' : y === 2 ? '360 shove-it' : y * 180 + ' shove-it';
@@ -498,7 +467,7 @@ function flash(text, kind) {
 }
 function drawAim() {
   hudCtx.clearRect(0, 0, innerWidth, innerHeight);
-  if (!press || press.ignore || press.grab) return;
+  if (!press || press.ignore) return;
   hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
   hudCtx.beginPath(); hudCtx.moveTo(press.x, press.y); hudCtx.lineTo(press.cx, press.cy); hudCtx.stroke();
@@ -569,9 +538,8 @@ function draw() {
   const M = rot(d.yaw, d.pitch, d.roll);
   let cur = '';
   if (!PREVIEW) {
-    if (deck.grab) cur = deck.grab.tail ? 'pointer' : 'grabbing';
-    else if (deck.air) cur = !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
-    else if (ready()) { const z = zoneAt(pointer.x, pointer.y); if (z) cur = z.tail ? 'pointer' : 'grab'; }
+    if (deck.air) cur = !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
+    else if (ready()) { const z = zoneAt(pointer.x, pointer.y); if (z) cur = 'pointer'; }
   }
   document.documentElement.style.cursor = cur;
   clear();
