@@ -1,7 +1,8 @@
 // Tech deck.
 // Drag and let go while moving to flick: how fast sets the pop, sideways
 // spins it over its long edge (kickflip / heelflip), up and down spins it
-// flat (shove-it). While it is in the air, click the board to stomp it, like
+// flat (shove-it). Press on the board and drag to push it around the floor;
+// only a hard fling from there does a trick. While it is in the air, click the board to stomp it, like
 // catching a skateboard under your foot. The stomp only works when the board is
 // nearly flat, on its way down and close to the ground, and you only get one
 // try per flick.
@@ -12,6 +13,8 @@ const DECK_SHARE = 0.15;       // deck length as a share of the page width
 const GRAVITY = 12;            // deck lengths per second squared
 const VIEW_TILT = 52;          // degrees the camera leans back from straight down (0 = top-down, 90 = side-on)
 const FOV = 0.62;              // camera field of view, radians
+const PUSH_FLICK = 4.5;        // deck lengths per second: the fling needed to do a trick when you started on the board
+const POP_MIN = 2.8;           // the lowest pop, in deck lengths per second (a flip still fits in the air time)
 const STOMP_PAD = 0.3;         // how far outside the board (in deck lengths) a click still counts as on it
 const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
 const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
@@ -41,7 +44,7 @@ function surface(u, v) {
 const deck = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
   yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0,
-  air: false, catch: false, tried: false, settle: 1,
+  air: false, catch: false, tried: false, settle: 1, grab: null,
   roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0,
 };
 let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
@@ -187,6 +190,11 @@ function bindInput() {
     if (deck.air) { tryCatch(e.clientX, e.clientY); press = { ignore: true }; return; }
     if (!ready()) { press = { ignore: true }; return; }
     press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, hist: [[performance.now(), e.clientX, e.clientY]] };
+    if (overBoard(e.clientX, e.clientY)) {       // on the board: hold it and push it around
+      const g = unproject(e.clientX, e.clientY, deck.z);
+      press.grab = true; press.off = [deck.x - g[0], deck.y - g[1]];
+      deck.grab = { x: deck.x, y: deck.y };
+    }
   });
   addEventListener('pointermove', e => {
     pointer.x = e.clientX; pointer.y = e.clientY;
@@ -194,25 +202,30 @@ function bindInput() {
     const now = performance.now();
     press.cx = e.clientX; press.cy = e.clientY;
     press.hist.push([now, e.clientX, e.clientY]);
+    if (press.grab) {
+      const g = unproject(e.clientX, e.clientY, deck.z);
+      deck.grab = { x: g[0] + press.off[0], y: g[1] + press.off[1] };
+    }
     while (press.hist.length > 2 && now - press.hist[0][0] > 140) press.hist.shift();
   });
   const release = () => {
     const p = press; press = null;
+    deck.grab = null;
     if (!p || p.ignore) return;
     const now = performance.now(), h = p.hist, a = h[0], b = h[h.length - 1];
     if (now - b[0] > 70 || h.length < 2) return;   // stopped before letting go: no flick
     const dt = Math.max(16, b[0] - a[0]) / 1000;
-    flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt);
+    flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt, p.grab ? PUSH_FLICK : MIN_FLICK);
   };
   addEventListener('pointerup', release);
-  addEventListener('pointercancel', () => { press = null; });
-  addEventListener('blur', () => { press = null; });
+  addEventListener('pointercancel', () => { press = null; deck.grab = null; });
+  addEventListener('blur', () => { press = null; deck.grab = null; });
   addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') reset(); });
 }
 function ready() { return !deck.air && deck.settle > 0.12 && Math.abs(deck.wr) + Math.abs(deck.wp) < 2 && Math.abs(deck.wy) < 6; }
 
 function reset() {
-  Object.assign(deck, { x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  Object.assign(deck, { grab: null, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   deck.z = restHeight();
   keepPrev();
 }
@@ -229,11 +242,13 @@ function flightTime(vz, rr, ry) {
   return t;
 }
 
-function flick(pxVx, pxVy) {
+function flick(pxVx, pxVy, minSpeed = MIN_FLICK) {
   const d = deck, L = deckLength();
   const ax = pxVx / L, ay = pxVy / L, sp = Math.hypot(ax, ay);
-  if (sp < MIN_FLICK) return;
-  const vz = clamp(3.0 + 0.3 * sp, 3.0, 6.6);        // deck lengths per second
+  if (sp < minSpeed) return;
+  let vz = clamp(3.0 + 0.3 * sp, 3.0, 5.4);          // deck lengths per second
+  while (vz > POP_MIN && !fits(d.z, vz)) vz -= 0.1;   // never pop it off the top of the page
+  vz = Math.max(vz, POP_MIN);
   // spins snap to whole turns so the board comes back round flat. A board that
   // starts upside down needs a half turn extra to come back the right way up.
   const raw = clamp(1.3 * dead(ax, 1.2), -16, 16) * 2 * vz / GRAVITY / TWO_PI_;
@@ -254,6 +269,30 @@ function flick(pxVx, pxVy) {
   d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = 0;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves;
   el('hint').classList.add('gone');
+}
+
+// the other way: where on the ground (at height z) is a screen point?
+function unproject(px, py, z) {
+  const D = (height / 2) / Math.tan(FOV / 2), t = VIEW_TILT * Math.PI / 180, sn = Math.sin(t), cs = Math.cos(t);
+  const k = (height / 2 - py) / D;
+  const depth = (D - z / cs) / (1 - (sn / cs) * k), up = k * depth;
+  return [(px - width / 2) * depth / D, (z * sn - up) / cs];
+}
+
+// does a pop at this speed, from here, keep the whole board on the page?
+function fits(z0, vz) {
+  const L = deckLength(), peak = z0 + (vz * L) ** 2 / (2 * GRAVITY * L);
+  return project(deck.x, deck.y, peak + 0.45 * L)[1] >= Math.max(24, height * 0.06);
+}
+// the highest the board may rest on the page, so even the smallest pop stays in view
+function topLimit() {
+  const L = deckLength(), peak = restHeight() + (POP_MIN * L) ** 2 / (2 * GRAVITY * L), floor = Math.max(24, height * 0.06);
+  let lo = -height, hi = height;                      // project() rises as y falls, so search for where it crosses the floor
+  for (let i = 0; i < 14; i++) {
+    const mid = (lo + hi) / 2;
+    if (project(0, mid, peak + 0.45 * L)[1] >= floor) hi = mid; else lo = mid;
+  }
+  return hi;
 }
 
 // where the board is on the screen: a point in the world, seen from the camera
@@ -302,6 +341,15 @@ function step(dt) {
   d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
   d.yaw += d.wy * dt; d.pitch += d.wp * dt; d.roll += d.wr * dt;
 
+  if (d.grab && !d.air) {                 // held: follow the hand, and turn to roll the way it is being pushed
+    const k = 26, top = 16 * L;
+    d.vx = clamp((d.grab.x - d.x) * k, -top, top); d.vy = clamp((d.grab.y - d.y) * k, -top, top);
+    if (Math.hypot(d.vx, d.vy) > 0.8 * L) {
+      let diff = Math.atan2(d.vy, d.vx) - d.yaw;
+      diff -= Math.round(diff / Math.PI) * Math.PI;
+      d.wy += (60 * diff - 14 * d.wy) * dt;
+    }
+  }
   const flatten = (k, c, spin) => {
     const tr = Math.round(d.roll / spin) * spin, tp = Math.round(d.pitch / spin) * spin;
     d.wr += (k * (tr - d.roll) - c * d.wr) * dt;
@@ -317,22 +365,27 @@ function step(dt) {
       if (d.air) { d.air = false; landed(M[8]); }
       const hit = -d.vz;
       d.vz = hit > 0.35 * L ? hit * (d.catch ? 0.05 : 0.22) : 0;
-      d.vx *= 0.35; d.vy *= 0.35;                 // wheels bite on landing, no sliding
+      if (hit > 0.35 * L) { d.vx *= 0.35; d.vy *= 0.35; }   // wheels bite on a real landing, no sliding
       d.wr *= 0.6; d.wp *= 0.6;
       if (!d.catch && hit > 0.6 * L) { d.wr += (Math.random() - 0.5) * 5; d.wp += (Math.random() - 0.5) * 5; }
     }
   }
   if (!d.catch && !d.air && clear < 0.28 * W) flatten(340, 38, Math.PI);   // a board on the ground settles flat, either way up (no rocking)
   if (touching) {
-    const f = Math.exp(-18 * dt);
-    d.vx *= f; d.vy *= f; d.wy *= Math.exp(-10 * dt);
+    const f = d.grab ? 1 : Math.exp(-18 * dt);   // (no brake while you are holding it)
+    d.vx *= f; d.vy *= f; d.wy *= Math.exp(d.grab ? -3 * dt : -10 * dt);
     d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
   } else d.settle = 0;
 
-  // keep it on the page
-  const mx = width / 2 - 0.8 * L, my = height / 2 - 0.8 * L;
-  if (Math.abs(d.x) > mx) { d.x = Math.sign(d.x) * mx; d.vx *= -0.3; }
-  if (Math.abs(d.y) > my) { d.y = Math.sign(d.y) * my; d.vy *= -0.3; }
+  // keep it on the page (a wall only bounces it when it is moving into the wall)
+  // the edges of what you can see, on the floor: nearer the camera the page is narrower in the world
+  const rest = restHeight(), my = Math.min(height / 2 - 0.8 * L, unproject(width / 2, height, rest)[1] - 0.75 * L);
+  const mx = Math.max(0, unproject(width, project(0, clamp(d.y, -height, my), rest)[1], rest)[0] - 0.65 * L);
+  const top = Math.max(-my, topLimit());
+  if (d.x > mx) { d.x = mx; if (d.vx > 0) d.vx *= -0.3; }
+  if (d.x < -mx) { d.x = -mx; if (d.vx < 0) d.vx *= -0.3; }
+  if (d.y > my) { d.y = my; if (d.vy > 0) d.vy *= -0.3; }
+  if (d.y < top) { d.y = top; if (d.vy < 0) d.vy *= -0.3; }
 }
 
 function landed(nz) {
@@ -373,7 +426,7 @@ function flash(text, kind) {
 }
 function drawAim() {
   hudCtx.clearRect(0, 0, innerWidth, innerHeight);
-  if (!press || press.ignore) return;
+  if (!press || press.ignore || press.grab) return;
   hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
   hudCtx.beginPath(); hudCtx.moveTo(press.x, press.y); hudCtx.lineTo(press.cx, press.cy); hudCtx.stroke();
@@ -442,7 +495,13 @@ function draw() {
   const d = {};   // where to draw it: between the last two physics steps, so motion stays smooth at any frame rate
   for (const k in prev) d[k] = prev[k] + (deck[k] - prev[k]) * a;
   const M = rot(d.yaw, d.pitch, d.roll);
-  document.documentElement.style.cursor = !PREVIEW && deck.air && !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
+  let cur = '';
+  if (!PREVIEW) {
+    if (deck.grab) cur = 'grabbing';
+    else if (deck.air) cur = !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
+    else if (ready() && overBoard(pointer.x, pointer.y)) cur = 'grab';
+  }
+  document.documentElement.style.cursor = cur;
   clear();
   background(BG);
 
