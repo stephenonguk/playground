@@ -51,9 +51,6 @@
     .face img { width: 86%; height: auto; display: block; translate: 0 6%; }
     .me small { display: block; color: var(--hushed); font-size: 13px; line-height: 16px; }
 
-    /* ---------- intro: one line of description ---------- */
-    .intro { padding: 8px 0 24px; }
-    .intro p { margin: 0; color: var(--hushed); font-size: 20px; line-height: 26px; letter-spacing: -0.2px; }
 
     /* ---------- tiles ---------- */
     main {
@@ -63,19 +60,11 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 16px;
       align-content: start;
-      padding-bottom: var(--pad);
+      padding-block: 8px calc(var(--pad) + env(safe-area-inset-bottom));
     }
-    .tile { display: flex; flex-direction: column; background: var(--gray-1); outline-offset: 4px; }
+    .tile { display: flex; flex-direction: column; background: var(--gray-1); outline-offset: 4px; border-radius: 25px; overflow: hidden; }
     .tile:focus-visible { outline: 2px solid var(--black); }
-    .art { position: relative; aspect-ratio: 16 / 10; overflow: hidden; isolation: isolate; }
-    .info { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 14px; padding: 14px 16px 16px; }
-    .info h2 { margin: 0; font-weight: 400; font-size: 20px; line-height: 24px; letter-spacing: -0.01em; }
-    .go {
-      width: 32px; height: 32px; display: grid; place-items: center;
-      background: var(--surface-black); color: var(--white);
-    }
-    .go svg { width: 16px; height: 16px; display: block; }
-    .tile:hover .go { background: var(--black); }
+    .art { position: relative; aspect-ratio: 1 / 1; overflow: hidden; isolation: isolate; }
 
     /* Arcade: the first demo, live and hands-off, at desktop size scaled down. */
     .arcade .art { background: var(--solar); }
@@ -83,17 +72,15 @@
     .rock .art { background: var(--surface-gray); }
     .ramptype .art { background: var(--solar); }
     .arcade iframe, .rock iframe, .ramptype iframe {
-      position: absolute; top: 0; left: 0;
+      position: absolute; top: 0; left: 50%;
       width: 1280px; height: 800px; border: 0;
-      transform-origin: 0 0; transform: scale(var(--s, 0.35));
+      transform-origin: 0 0; transform: translateX(calc(-640px * var(--s, 0.35))) scale(var(--s, 0.35));
       pointer-events: none;
     }
 
     /* Motion Guidelines: a poster frame that plays on hover. */
     .motion .art { background: var(--surface-black); }
     .motion video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-
-    footer { padding-block: 24px calc(24px + env(safe-area-inset-bottom)); font-size: 14px; color: var(--hushed); }
 
     @media (max-width: 900px) {
       main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -116,80 +103,46 @@
 
   <h1 class="sr-only">Stephen's Playground</h1>
 
-  <section class="wrap" aria-label="Introduction">
-    <div class="intro">
-      <p>Experiments in motion and interaction.</p>
-    </div>
-  </section>
 
   <main class="wrap">
-    <a class="tile arcade" href="arcade/">
+    <a class="tile arcade" href="arcade/" aria-label="Arcade">
       <div class="art">
         <div class="arcade-scale">
           <iframe src="bills/" title="Bills Bills Bills preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
         </div>
       </div>
-      <div class="info">
-        <span class="mono">01</span>
-        <div>
-          <h2>Arcade</h2>
-        </div>
-        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-      </div>
     </a>
 
-    <a class="tile motion" href="motion-slider/">
+    <a class="tile motion" href="motion-slider/" aria-label="Motion Guidelines">
       <div class="art">
         <video src="motion-slider/videos/02_stack-demo.mp4" poster="motion-slider/videos/02_stack-demo.jpg" muted loop playsinline preload="none" aria-hidden="true"></video>
       </div>
-      <div class="info">
-        <span class="mono">02</span>
-        <div>
-          <h2>Motion Guidelines</h2>
-        </div>
-        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-      </div>
     </a>
-    <a class="tile rock" href="rock/">
+    <a class="tile rock" href="rock/" aria-label="Ramp Rock">
       <div class="art">
         <div class="arcade-scale">
           <iframe src="rock/?preview" title="Ramp Rock preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
         </div>
       </div>
-      <div class="info">
-        <span class="mono">03</span>
-        <div>
-          <h2>Ramp Rock</h2>
-        </div>
-        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-      </div>
     </a>
-    <a class="tile ramptype" href="ramp-type/">
+    <a class="tile ramptype" href="ramp-type/" aria-label="Ramp Type">
       <div class="art">
         <div class="arcade-scale">
           <iframe src="ramp-type/?preview=4" title="Ramp Type preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
         </div>
       </div>
-      <div class="info">
-        <span class="mono">04</span>
-        <div>
-          <h2>Ramp Type</h2>
-        </div>
-        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-      </div>
     </a>
   </main>
 
-  <footer class="wrap">Stephen Ong · Motion design</footer>
 
   <script>
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
     // ---------- tiles ----------
-    // Fit the live previews (drawn at 1280 x 800) to its tile.
+    // Fill each square tile with the live preview (drawn at 1280 x 800), centred and cropped.
     document.querySelectorAll('.arcade .art, .rock .art, .ramptype .art').forEach((art) => {
       const frame = art.querySelector('iframe');
-      new ResizeObserver(([e]) => frame.style.setProperty('--s', e.contentRect.width / 1280)).observe(art);
+      new ResizeObserver(([e]) => frame.style.setProperty('--s', Math.max(e.contentRect.width / 1280, e.contentRect.height / 800))).observe(art);
     });
 
     // Play the motion reel while hovered or focused.
