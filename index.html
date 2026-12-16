@@ -81,7 +81,8 @@
     .arcade .art { background: var(--solar); }
     .arcade-scale { position: absolute; inset: 0; transform-origin: 50% 50%; }
     .rock .art { background: var(--surface-gray); }
-    .arcade iframe, .rock iframe {
+    .ramptype .art { background: var(--solar); }
+    .arcade iframe, .rock iframe, .ramptype iframe {
       position: absolute; top: 0; left: 0;
       width: 1280px; height: 800px; border: 0;
       transform-origin: 0 0; transform: scale(var(--s, 0.35));
@@ -163,6 +164,20 @@
         <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
       </div>
     </a>
+    <a class="tile ramptype" href="ramp-type/">
+      <div class="art">
+        <div class="arcade-scale">
+          <iframe src="ramp-type/" title="Ramp Type preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
+        </div>
+      </div>
+      <div class="info">
+        <span class="mono">04</span>
+        <div>
+          <h2>Ramp Type</h2>
+        </div>
+        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+    </a>
   </main>
 
   <footer class="wrap">Stephen Ong · Motion design</footer>
@@ -172,7 +187,7 @@
 
     // ---------- tiles ----------
     // Fit the live previews (drawn at 1280 x 800) to its tile.
-    document.querySelectorAll('.arcade .art, .rock .art').forEach((art) => {
+    document.querySelectorAll('.arcade .art, .rock .art, .ramptype .art').forEach((art) => {
       const frame = art.querySelector('iframe');
       new ResizeObserver(([e]) => frame.style.setProperty('--s', e.contentRect.width / 1280)).observe(art);
     });
@@ -186,6 +201,14 @@
     tile.addEventListener('pointerleave', stop);
     tile.addEventListener('focus', play);
     tile.addEventListener('blur', stop);
+
+    // Ramp Type bends into its quarter pipe while the tile is hovered or focused.
+    const type = document.querySelector('.tile.ramptype');
+    const bend = (on) => type.querySelector('iframe').contentWindow.bendRamp?.(on && !calm.matches);
+    type.addEventListener('pointerenter', () => bend(true));
+    type.addEventListener('pointerleave', () => bend(false));
+    type.addEventListener('focus', () => bend(true));
+    type.addEventListener('blur', () => bend(false));
   </script>
 </body>
 </html>

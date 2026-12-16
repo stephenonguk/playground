@@ -31,7 +31,8 @@ const CENTRES = BOX.map((b, i) => (BOX.slice(0, i).reduce((s, o) => s + o[2], 0)
 const letters = FREQ.map(freq => ({ v: 0, vel: 0, freq }));  // v = log of the width factor
 const tall = { v: 0, vel: 0, freq: 2.0 };   // 0 = wide, 1 = full page height
 const bend = { v: 0, vel: 0, freq: 1.7 };   // 0 = flat, 1 = full ramp
-let glyphs, pointing = false, shownHeight = 0;
+let glyphs, pointing = false, shownHeight = 0, held = false;
+window.bendRamp = on => { held = on; };  // lets the playground tile bend it
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
@@ -111,7 +112,7 @@ function draw() {
   const n = 8, dt = Math.min(deltaTime, 50) / 1000 / n;
   // full height once the cursor is near the left edge, wide near the right
   spring(tall, pointing ? constrain(map(mouseX / width, 0.9, 0.08, 0, 1), 0, 1) : 0, dt, n);
-  spring(bend, hovering() ? 1 : 0, dt, n);
+  spring(bend, held || hovering() ? 1 : 0, dt, n);
   const to = targets();
   letters.forEach((l, i) => spring(l, to[i], dt, n));
 

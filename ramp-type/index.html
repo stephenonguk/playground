@@ -6,13 +6,24 @@
   <meta name="robots" content="noindex">
   <title>ramp type</title>
   <link rel="icon" href="../motion-slider/glyph.svg">
+  <link rel="stylesheet" href="../lib/solar.css">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #E4F222; }
     canvas { display: block; touch-action: none; }
+    .back { position: fixed; z-index: 5; top: 24px; left: 24px; }
+    .embedded .back { display: none; }
+    @media (max-width: 720px) { .back { top: 16px; left: 16px; } }
   </style>
+  <script>
+    if (window.top !== window) document.documentElement.classList.add('embedded');
+  </script>
 </head>
 <body>
+  <a class="back solar-back" href="../" title="Back to the Playground">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="arrow" d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    <span>Back</span>
+  </a>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
-  <script src="sketch.js?v=4"></script>
+  <script src="sketch.js?v=5"></script>
 </body>
 </html>
