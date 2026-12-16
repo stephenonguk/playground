@@ -60,7 +60,8 @@ let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
 // wheels bottom out at y = +0.915, in a model that is 9.628 long
 const MODEL = !new URLSearchParams(location.search).has('classic');
 const MODEL_LEN = 9.628, MODEL_WHEEL_Y = 0.915;
-let boardModel, boardTex, baseY, bentGid = 0, bentAmp = 0;
+let boardModel, boardTex, floorTex, baseY, bentGid = 0, bentAmp = 0;
+const FLOOR_UNITS = 100;   // the floor render covers 100 model units (a board is 9.6 long)
 const FLEX_K = 900, FLEX_C = 26;   // the deck's bend springs back: about 5 swings a second, dying out in a quarter of a second
 const FLEX_MAX = 0.5;              // model units the middle dips at full bend (the model is 9.6 long)
 const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, flex: 0 };   // last physics step, so drawing can blend between steps
@@ -190,6 +191,7 @@ function bendModel(f) {
 
 // ---------- setup ----------
 function preload() {
+  floorTex = loadImage('model/floor.jpg');
   if (!MODEL) return;
   boardModel = loadModel('model/fingerboard_lite.obj');
   boardTex = loadImage('model/fingerboard_lite_tex.png');
@@ -503,25 +505,26 @@ const pulses = [];
 function pulse(x, y, kind) { pulses.push({ x, y, kind, t: performance.now() }); }
 const groundPulses = [];
 function groundPulse(x, y) { groundPulses.push({ x, y, t: performance.now() }); }
-function drawGroundPulses() {
-  const now = performance.now(), c = hudCtx, L = deckLength();
+// the ring on the floor under the board when a stomp plants: one thin ring that spreads and fades (drawn in the scene, so the board sits on top of it)
+function drawFloorRings(L) {
+  const now = performance.now(), gl = drawingContext;
+  gl.disable(gl.DEPTH_TEST);
+  fill(228, 242, 34);   // Solar
   for (let i = groundPulses.length - 1; i >= 0; i--) {
-    const p = groundPulses[i], k = (now - p.t) / 650;
+    const p = groundPulses[i], k = (now - p.t) / 520;
     if (k >= 1) { groundPulses.splice(i, 1); continue; }
-    const e = 1 - Math.pow(1 - k, 3);
-    for (const [w, col, extra] of [[7 * (1 - k) + 1, INK, 0], [3.5 * (1 - k) + 0.5, SOLAR, 0], [2 * (1 - k) + 0.5, INK, 0.28]]) {
-      const r = L * (0.3 + 0.85 * e + extra * e);
-      c.save(); c.globalAlpha = (1 - k) * (extra ? 0.5 : 1); c.strokeStyle = col; c.lineWidth = w; c.beginPath();
-      for (let a = 0; a <= 48; a++) {      // a circle on the floor, seen in perspective
-        const t = a / 48 * TWO_PI_, q = project(p.x + r * Math.cos(t), p.y + r * Math.sin(t), 0);
-        a ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]);
-      }
-      c.stroke(); c.restore();
+    const e = 1 - Math.pow(1 - k, 3), r = L * (0.32 + 0.38 * e), w = L * 0.03 * (1 - k) + 1;
+    fill(228, 242, 34, 235 * (1 - k) * (1 - k));
+    beginShape(TRIANGLE_STRIP);
+    for (let a = 0; a <= 64; a++) {
+      const t = a / 64 * TWO_PI_, c = Math.cos(t), s2 = Math.sin(t);
+      vertex(p.x + (r - w) * c, p.y + (r - w) * s2, 0.5); vertex(p.x + (r + w) * c, p.y + (r + w) * s2, 0.5);
     }
+    endShape();
   }
+  gl.enable(gl.DEPTH_TEST);
 }
 function drawPulses() {
-  drawGroundPulses();
   const now = performance.now(), c = hudCtx;
   for (let i = pulses.length - 1; i >= 0; i--) {
     const p = pulses[i], k = (now - p.t) / (p.kind === 'hit' ? 520 : 380);
@@ -622,7 +625,7 @@ function draw() {
   }
   document.documentElement.style.cursor = cur;
   clear();
-  background(BG);
+  background(187, 186, 181);   // the floor's average colour, so the far edge of the floor fades into it
 
   const fov = FOV, D = (height / 2) / Math.tan(fov / 2), tilt = VIEW_TILT * Math.PI / 180;
   perspective(fov, width / height, D * 0.1, D * 10);
@@ -630,7 +633,9 @@ function draw() {
 
   noLights();
   noStroke();
+  push(); texture(floorTex); plane(FLOOR_UNITS * L / MODEL_LEN, FLOOR_UNITS * L / MODEL_LEN); pop();   // the floor from the Blender file
   drawShadow(d, M, W, L);
+  drawFloorRings(L);
 
   if (MODEL) { ambientLight(190); directionalLight(96, 94, 90, 0.3, 0.45, -0.85); }   // (the colour and shading are baked into the texture)
   else { ambientLight(138); directionalLight(172, 170, 164, 0.3, 0.45, -0.85); }
@@ -647,7 +652,7 @@ function draw() {
     bendModel(d.flex);
     texture(boardTex); model(boardModel);
     pop();
-    if (!mipped) { smooth(boardTex); mipped = true; }
+    if (!mipped) { smooth(boardTex); smooth(floorTex); mipped = true; }
     drawAim();
     return;
   }
@@ -668,6 +673,6 @@ function draw() {
   }
   pop();
 
-  if (!mipped) { smooth(gripTex); smooth(underTex); mipped = true; }
+  if (!mipped) { smooth(gripTex); smooth(underTex); smooth(floorTex); mipped = true; }
   drawAim();
 }
