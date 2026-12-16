@@ -1,0 +1,424 @@
+// Tech deck.
+// Drag and let go while moving to flick: how fast sets the pop, sideways
+// spins it over its long edge (kickflip / heelflip), up and down spins it
+// flat (shove-it). While it is in the air, click once to catch it. The catch
+// only works when the board is nearly flat, on its way down and close to the
+// ground, and you only get one try per flick.
+// Colours and the deck art live in art.js.
+
+// ---------- tuning ----------
+const DECK_SHARE = 0.15;       // deck length as a share of the page width
+const GRAVITY = 12;            // deck lengths per second squared
+const VIEW_TILT = 24;          // degrees the camera leans back from straight down
+const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
+const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
+const LAND_TILT = 40;          // uncaught landings flatter than this are "sketchy", not a bail
+const MIN_FLICK = 2.0;         // deck lengths per second, below which a release does nothing
+const SLOP = 0.05;             // how far (in turns) a flip can come up short or long
+const SHADOW_X = 0.2, SHADOW_Y = 0.3;   // which way, and how far, shadows fall per unit of height
+
+// ---------- deck shape, in deck widths (the deck is 1 wide, LW long) ----------
+const LW = 3.55, HL = LW / 2, T = 0.075;
+const TWO_PI_ = Math.PI * 2;
+const TRUCK_U = 1.1, WHEEL_V = 0.46, WHEEL_R = 0.2, WHEEL_Z = -0.17;
+
+// half the width of the deck at length u (rounded nose and tail)
+function halfWidth(u) {
+  const R = 0.62, a = Math.abs(u) - (HL - R);
+  if (a <= 0) return 0.5;
+  return 0.5 * Math.pow(Math.max(0, 1 - Math.pow(a / R, 2.6)), 1 / 2.6);
+}
+// kicked nose and tail, plus a touch of concave across the board
+function surface(u, v) {
+  const a = Math.abs(u) - (HL - 1.05);
+  return (a > 0 ? 0.3 * Math.pow(a / 1.05, 1.8) : 0) + 0.03 * Math.pow(2 * v, 2);
+}
+
+// ---------- state ----------
+const deck = {
+  x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+  yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0,
+  air: false, catch: false, tried: false, settle: 1,
+  roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0,
+};
+let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
+let press = null, streak = 0, best = +(localStorage.getItem('techdeck-best') || 0), hudCtx, acc = 0, flashTimer;
+const el = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const dead = (v, z) => Math.sign(v) * Math.max(0, Math.abs(v) - z);
+
+const SHARE = +new URLSearchParams(location.search).get('share') || DECK_SHARE;   // ?share=0.5 for a close look
+const deckLength = () => clamp(width * SHARE, 110, 900);
+
+// yaw, pitch, roll -> 3x3 matrix (row-major): Rz * Ry * Rx
+function rot(yaw, pitch, roll) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+  return [
+    cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr,
+    sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr,
+    -sp, cp * sr, cp * cr,
+  ];
+}
+// how far below the deck's middle its lowest point sits, in pixels (negative)
+function lowest(M, W) {
+  let low = Infinity;
+  for (let i = 0; i < SAMPLES.length; i++) {
+    const p = SAMPLES[i], z = M[6] * p[0] + M[7] * p[1] + M[8] * p[2];
+    if (z < low) low = z;
+  }
+  return low * W;
+}
+const restHeight = () => -lowest(rot(0, 0, 0), deckLength() / LW);
+
+// ---------- geometry ----------
+function makeGeometry() {
+  const NA = 44, NB = 8, N1 = NB + 1;
+  const V = (x, y, z) => createVector(x, y, z);
+  const norm = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return V(x / l, y / l, z / l); };
+  const slope = (u, v) => {
+    const e = 0.002;
+    return [(surface(u + e, v) - surface(u - e, v)) / (2 * e), (surface(u, v + e) - surface(u, v - e)) / (2 * e)];
+  };
+  const grid = (dz, flip) => {
+    const g = new p5.Geometry();
+    for (let i = 0; i <= NA; i++) {
+      const u = -HL + 2 * HL * i / NA, hw = halfWidth(u);
+      for (let j = 0; j <= NB; j++) {
+        const v = -hw + 2 * hw * j / NB, [su, sv] = slope(u, v);
+        g.vertices.push(V(u, v, surface(u, v) + dz));
+        g.vertexNormals.push(flip ? norm(su, sv, -1) : norm(-su, -sv, 1));
+        g.uvs.push((u + HL) / LW, flip ? 0.5 - v : v + 0.5);
+      }
+    }
+    for (let i = 0; i < NA; i++) {
+      for (let j = 0; j < NB; j++) {
+        const a = i * N1 + j, b = a + 1, c = a + N1, d = c + 1;
+        g.faces.push([a, c, b], [b, c, d]);
+      }
+    }
+    return g;
+  };
+  topGeom = grid(T / 2, false); topGeom.gid = 'deck-top';
+  bottomGeom = grid(-T / 2, true); bottomGeom.gid = 'deck-bottom';
+
+  // the edge of the board
+  sideGeom = new p5.Geometry();
+  const ring = [];
+  for (let i = 0; i <= NA; i++) ring.push([-HL + 2 * HL * i / NA, -1]);
+  for (let i = NA; i >= 0; i--) ring.push([-HL + 2 * HL * i / NA, 1]);
+  ring.forEach(([u, s]) => {
+    const e = 0.002, g = (halfWidth(u + e) - halfWidth(u - e)) / (2 * e), v = s * halfWidth(u);
+    const n = norm(-s * g, s, 0);
+    sideGeom.vertices.push(V(u, v, surface(u, v) + T / 2), V(u, v, surface(u, v) - T / 2));
+    sideGeom.vertexNormals.push(n, n);
+    sideGeom.uvs.push(0, 0, 0, 0);
+  });
+  for (let i = 0; i < ring.length; i++) {
+    const a = i * 2, b = ((i + 1) % ring.length) * 2;
+    sideGeom.faces.push([a, a + 1, b], [b, a + 1, b + 1]);
+  }
+  sideGeom.gid = 'deck-side';
+
+  // points used for the shadow and for finding the lowest point
+  SAMPLES = [];
+  for (let i = 0; i <= 24; i++) {
+    const u = -HL + 2 * HL * i / 24;
+    for (const s of [-1, 1]) {
+      const v = s * halfWidth(u);
+      SAMPLES.push([u, v, surface(u, v) + T / 2], [u, v, surface(u, v) - T / 2]);
+    }
+  }
+  for (const cu of [-TRUCK_U, TRUCK_U]) for (const cv of [-WHEEL_V, WHEEL_V]) for (const side of [-0.1, 0.1]) {
+    for (let k = 0; k < 10; k++) {
+      const a = k / 10 * TWO_PI_;
+      SAMPLES.push([cu + WHEEL_R * Math.cos(a), cv + side, WHEEL_Z + WHEEL_R * Math.sin(a)]);
+    }
+  }
+}
+
+// mipmaps and a little anisotropy, so the grip grain does not shimmer when the board spins
+function smooth(img) {
+  try {
+    const gl = drawingContext, tx = _renderer.getTexture(img);
+    tx.bindTexture();
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    const ext = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (ext) gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    tx.unbindTexture();
+  } catch (e) { /* plain filtering is fine */ }
+}
+
+// ---------- setup ----------
+function setup() {
+  pixelDensity(Math.min(2, window.devicePixelRatio || 1));
+  createCanvas(windowWidth, windowHeight, WEBGL);
+  setAttributes('antialias', true);
+  noStroke();
+  textureMode(NORMAL);
+  makeGeometry();
+  gripTex = makeGrip();
+  underTex = makeUnderside();
+  hudCtx = el('hud').getContext('2d');
+  sizeHud();
+  deck.z = restHeight();
+  showScore();
+  bindInput();
+  window.deck = deck;   // handy for poking at in the console
+}
+function windowResized() { resizeCanvas(windowWidth, windowHeight); sizeHud(); }
+function sizeHud() {
+  const c = el('hud'), r = window.devicePixelRatio || 1;
+  c.width = innerWidth * r; c.height = innerHeight * r;
+  hudCtx.setTransform(r, 0, 0, r, 0, 0);
+}
+
+// ---------- input ----------
+function bindInput() {
+  addEventListener('pointerdown', e => {
+    if (e.button > 0 || (e.target.closest && e.target.closest('a'))) return;
+    if (deck.air) { tryCatch(); press = { ignore: true }; return; }
+    if (!ready()) { press = { ignore: true }; return; }
+    press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, hist: [[performance.now(), e.clientX, e.clientY]] };
+  });
+  addEventListener('pointermove', e => {
+    if (!press || press.ignore) return;
+    const now = performance.now();
+    press.cx = e.clientX; press.cy = e.clientY;
+    press.hist.push([now, e.clientX, e.clientY]);
+    while (press.hist.length > 2 && now - press.hist[0][0] > 140) press.hist.shift();
+  });
+  const release = () => {
+    const p = press; press = null;
+    if (!p || p.ignore) return;
+    const now = performance.now(), h = p.hist, a = h[0], b = h[h.length - 1];
+    if (now - b[0] > 70 || h.length < 2) return;   // stopped before letting go: no flick
+    const dt = Math.max(16, b[0] - a[0]) / 1000;
+    flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt);
+  };
+  addEventListener('pointerup', release);
+  addEventListener('pointercancel', () => { press = null; });
+  addEventListener('blur', () => { press = null; });
+  addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') reset(); });
+}
+function ready() { return !deck.air && deck.settle > 0.28 && Math.abs(deck.wr) + Math.abs(deck.wp) < 1.2 && Math.abs(deck.wy) < 3; }
+
+function reset() {
+  Object.assign(deck, { x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  deck.z = restHeight();
+}
+
+// how long a launch takes to come back down, counting how the spin lifts the lowest point
+function flightTime(vz, rr, ry) {
+  const d = deck, L = deckLength(), W = L / LW, dt = 1 / 240;
+  let z = d.z, v = vz, roll = d.roll, yaw = d.yaw, t = 0;
+  while (t < 3) {
+    v -= GRAVITY * L * dt; z += v * dt; roll += rr * dt; yaw += ry * dt; t += dt;
+    if (v < 0 && z + lowest(rot(yaw, d.pitch, roll), W) <= 0) return t;
+  }
+  return t;
+}
+
+function flick(pxVx, pxVy) {
+  const d = deck, L = deckLength();
+  const ax = pxVx / L, ay = pxVy / L, sp = Math.hypot(ax, ay);
+  if (sp < MIN_FLICK) return;
+  const vz = clamp(3.0 + 0.3 * sp, 3.0, 6.6);        // deck lengths per second
+  // spins snap to whole turns so the board comes back round flat. A board that
+  // starts upside down needs a half turn extra to come back the right way up.
+  const raw = clamp(1.3 * dead(ax, 1.2), -16, 16) * 2 * vz / GRAVITY / TWO_PI_;
+  const over = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1;
+  let turns = over ? (Math.abs(raw) >= 0.3 ? Math.sign(raw) * (Math.floor(Math.abs(raw)) + 0.5) : 0) : Math.round(raw);
+  const rawYaw = clamp(1.1 * dead(ay, 1.2), -13, 13) * 2 * vz / GRAVITY / Math.PI;
+  const halves = Math.round(rawYaw);
+  const slop = Math.round(turns) === turns && turns ? (Math.random() * 2 - 1) * SLOP * Math.sign(turns) : 0;
+  let air = 2 * vz / GRAVITY, rr = 0, ry = 0;
+  for (let k = 0; k < 4; k++) {                      // the spin changes the flight time, which changes the spin
+    rr = (turns + slop) * TWO_PI_ / air; ry = halves * Math.PI / air;
+    air = flightTime(vz * L, rr, ry);
+  }
+  d.air = true; d.catch = false; d.tried = false; d.settle = 0;
+  d.vz = vz * L;
+  d.vx = clamp(pxVx * 0.03, -1.4 * L, 1.4 * L);
+  d.vy = clamp(pxVy * 0.03, -1.4 * L, 1.4 * L);
+  d.wr = (turns + slop) * TWO_PI_ / air; d.wy = halves * Math.PI / air; d.wp = 0;
+  d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = turns; d.planYaw = halves;
+  el('hint').classList.add('gone');
+}
+
+function tryCatch() {
+  const d = deck; if (!d.air || d.tried) return;
+  d.tried = true;
+  const W = deckLength() / LW, M = rot(d.yaw, d.pitch, d.roll);
+  const clear = d.z + lowest(M, W), nz = M[8];
+  if (d.vz < 0 && nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * deckLength()) d.catch = true;
+  else flash(d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
+}
+
+// ---------- physics ----------
+function step(dt) {
+  const d = deck, L = deckLength(), W = L / LW, g = GRAVITY * L;
+  d.vz -= g * dt;
+  d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+  d.yaw += d.wy * dt; d.pitch += d.wp * dt; d.roll += d.wr * dt;
+
+  const flatten = (k, c, spin) => {
+    const tr = Math.round(d.roll / spin) * spin, tp = Math.round(d.pitch / spin) * spin;
+    d.wr += (k * (tr - d.roll) - c * d.wr) * dt;
+    d.wp += (k * (tp - d.pitch) - c * d.wp) * dt;
+  };
+  if (d.catch) { flatten(900, 60, TWO_PI_); d.wy *= Math.exp(-5 * dt); }
+
+  const M = rot(d.yaw, d.pitch, d.roll), clear = d.z + lowest(M, W);
+  let touching = false;
+  if (clear <= 0 && !(d.air && d.vz > 0)) {     // (no ground on the way up: the spin can swing a corner low)
+    d.z -= clear; touching = true;
+    if (d.vz < 0) {
+      if (d.air) { d.air = false; landed(M[8]); }
+      const hit = -d.vz;
+      d.vz = hit > 0.35 * L ? hit * (d.catch ? 0.16 : 0.34) : 0;
+      d.wr *= 0.6; d.wp *= 0.6;
+      if (!d.catch && hit > 0.6 * L) { d.wr += (Math.random() - 0.5) * 5; d.wp += (Math.random() - 0.5) * 5; }
+    }
+  }
+  if (!d.catch && !d.air && clear < 0.28 * W) flatten(240, 20, Math.PI);   // a board on the ground settles flat, either way up
+  if (touching) {
+    const f = Math.exp(-6 * dt);
+    d.vx *= f; d.vy *= f; d.wy *= Math.exp(-3 * dt);
+    d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
+  } else d.settle = 0;
+
+  // keep it on the page
+  const mx = width / 2 - 0.8 * L, my = height / 2 - 0.8 * L;
+  if (Math.abs(d.x) > mx) { d.x = Math.sign(d.x) * mx; d.vx *= -0.3; }
+  if (Math.abs(d.y) > my) { d.y = Math.sign(d.y) * my; d.vy *= -0.3; }
+}
+
+function landed(nz) {
+  const d = deck;
+  if (d.catch) {
+    streak++;
+    if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
+    flash(trickName(d.planRoll, d.planYaw) + ' · clean', 'good');
+  } else if (nz > Math.cos(LAND_TILT * Math.PI / 180)) {
+    flash('sketchy', 'meh');
+  } else {
+    streak = 0;
+    flash('bail', 'bad');
+  }
+  showScore();
+}
+
+function trickName(nr, ny) {
+  if (nr % 1) return 'flip back';
+  const r = Math.abs(nr), y = Math.abs(ny), flip = nr > 0 ? 'kickflip' : 'heelflip';
+  if (!r) return !y ? 'ollie' : y === 1 ? 'shove-it' : y === 2 ? '360 shove-it' : y * 180 + ' shove-it';
+  if (r === 1) return !y ? flip : y === 1 ? 'varial ' + flip : y === 2 ? (nr > 0 ? 'tre flip' : 'laser flip') : flip + ' ' + y * 180;
+  if (r === 2) return 'double ' + flip + (y ? ' ' + y * 180 : '');
+  return r + 'x ' + flip;
+}
+
+// ---------- hud ----------
+function showScore() {
+  el('streak').textContent = String(streak).padStart(2, '0');
+  el('best').textContent = String(best).padStart(2, '0');
+}
+function flash(text, kind) {
+  const m = el('msg');
+  m.textContent = text; m.className = 'ui show ' + kind;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
+}
+function drawAim() {
+  hudCtx.clearRect(0, 0, innerWidth, innerHeight);
+  if (!press || press.ignore) return;
+  hudCtx.strokeStyle = 'rgba(12,10,8,0.35)'; hudCtx.fillStyle = 'rgba(12,10,8,0.35)';
+  hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
+  hudCtx.beginPath(); hudCtx.moveTo(press.x, press.y); hudCtx.lineTo(press.cx, press.cy); hudCtx.stroke();
+  hudCtx.setLineDash([]);
+  hudCtx.beginPath(); hudCtx.arc(press.x, press.y, 4, 0, TWO_PI_); hudCtx.fill();
+}
+
+// ---------- drawing ----------
+function convexHull(pts) {
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+  lo.pop(); hi.pop();
+  return lo.concat(hi);
+}
+
+function drawShadow(M, W, L) {
+  const d = deck;
+  const pts = SAMPLES.map(p => {
+    const x = d.x + W * (M[0] * p[0] + M[1] * p[1] + M[2] * p[2]);
+    const y = d.y + W * (M[3] * p[0] + M[4] * p[1] + M[5] * p[2]);
+    const z = d.z + W * (M[6] * p[0] + M[7] * p[1] + M[8] * p[2]);
+    return [x + SHADOW_X * z, y + SHADOW_Y * z];
+  });
+  const hull = convexHull(pts);
+  let cx = 0, cy = 0;
+  hull.forEach(p => { cx += p[0]; cy += p[1]; });
+  cx /= hull.length; cy /= hull.length;
+
+  const h = clamp((d.z + lowest(M, W)) / (1.6 * L), 0, 1);   // 0 on the ground, 1 high up
+  const spread = 0.05 + 0.32 * h, strength = 0.3 - 0.16 * h, layers = 10;
+  const each = 1 - Math.pow(1 - strength, 1 / layers);       // so the middle adds up to `strength`
+  const gl = drawingContext;
+  gl.disable(gl.DEPTH_TEST);
+  fill(12, 10, 8, each * 255);
+  for (let k = layers - 1; k >= 0; k--) {
+    const s = 1 + spread * k / (layers - 1);
+    beginShape();
+    hull.forEach(p => vertex(cx + (p[0] - cx) * s, cy + (p[1] - cy) * s, 0.5));
+    endShape(CLOSE);
+  }
+  gl.enable(gl.DEPTH_TEST);
+}
+
+let mipped = false;
+function draw() {
+  acc += Math.min(deltaTime, 50) / 1000;
+  const STEP = 1 / 240;
+  while (acc >= STEP) { step(STEP); acc -= STEP; }
+
+  const L = deckLength(), W = L / LW, d = deck, M = rot(d.yaw, d.pitch, d.roll);
+  clear();
+  background(BG);
+
+  const fov = 0.62, D = (height / 2) / Math.tan(fov / 2), tilt = VIEW_TILT * Math.PI / 180;
+  perspective(fov, width / height, D * 0.1, D * 10);
+  camera(0, D * Math.sin(tilt), D * Math.cos(tilt), 0, 0, 0, 0, 1, 0);
+
+  noLights();
+  noStroke();
+  drawShadow(M, W, L);
+
+  ambientLight(138);
+  directionalLight(172, 170, 164, 0.3, 0.45, -0.85);
+
+  push();
+  translate(d.x, d.y, d.z);
+  applyMatrix(M[0], M[3], M[6], 0, M[1], M[4], M[7], 0, M[2], M[5], M[8], 0, 0, 0, 0, 1);
+  scale(W);
+
+  texture(gripTex); model(topGeom);
+  texture(underTex); model(bottomGeom);
+  fill(214, 184, 140); model(sideGeom);
+
+  // trucks and wheels
+  for (const cu of [-TRUCK_U, TRUCK_U]) {
+    push(); translate(cu, 0, -0.058); fill(120, 117, 112); box(0.42, 0.34, 0.04); pop();
+    push(); translate(cu, 0, WHEEL_Z + 0.03); fill(186, 183, 176); box(0.16, 0.92, 0.1); pop();
+    for (const cv of [-WHEEL_V, WHEEL_V]) {
+      push(); translate(cu, cv, WHEEL_Z); fill(246, 244, 238); cylinder(WHEEL_R, 0.2, 24, 1);
+      fill(160, 157, 150); cylinder(0.1, 0.212, 16, 1); pop();
+    }
+  }
+  pop();
+
+  if (!mipped) { smooth(gripTex); smooth(underTex); mipped = true; }
+  drawAim();
+}

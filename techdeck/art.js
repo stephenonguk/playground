@@ -1,0 +1,83 @@
+// Deck art. This is the only file that decides how the board looks, so it is
+// the one to swap. The sketch calls makeGrip() and makeUnderside() once and
+// uses whatever image they return. To use your own art, return a p5.Image
+// (loadImage works too) of any size with the SAME 3.55 : 1 proportions.
+//   grip:      the top of the deck, what you see when it is the right way up
+//   underside: the graphic, what you see after a kickflip
+// Underside reads correctly when the board is rolled over its long edge.
+
+const BG = '#F9F8F5', SOLAR = '#E4F222', INK = '#0C0A08';
+const RAMP_MARK = 'M18.5447 17.2183V17.2887L8.44458 17.2923V17.2183C9.90099 16.3839 10.9063 15.534 11.8109 14.6459H15.9582L18.5447 17.2183ZM16.0422 3.87542L13.4821 1.32812H13.4077C13.4077 1.32812 13.4509 6.07536 9.15239 10.3929C4.9463 14.6185 0 14.628 0 14.628V14.702L2.60811 17.2935C2.60811 17.2935 7.48243 17.3424 11.7881 13.0583C16.0782 8.78857 16.0422 3.87542 16.0422 3.87542Z';
+
+const LOGO = [
+  "M233.849,233.854C223.909,233.854 219.029,242.678 219.029,254.472L219.029,284.012L205.000,284.012L205.000,221.673L218.778,221.673L218.778,237.845L219.015,237.845C221.962,227.901 227.815,219.864 236.867,219.864C243.234,219.864 245.904,222.101 245.904,222.101L239.578,234.945C239.578,234.945 237.562,233.854 233.849,233.854Z",
+  "M273.460,219.878C260.780,219.878 252.494,225.871 248.712,236.698L260.377,240.980C262.504,234.447 266.940,230.732 273.710,230.732C281.329,230.732 285.792,234.116 285.792,239.295C285.792,244.473 282.233,245.703 274.183,247.015C265.243,248.465 243.957,248.948 243.957,267.025C243.957,277.618 252.744,285.586 265.952,285.586C275.879,285.586 282.650,281.498 285.779,273.889L285.904,273.889L285.904,284.026L299.557,284.026L299.557,245.689C299.557,228.910 291.173,219.891 273.446,219.891L273.460,219.878ZM286.154,254.665C286.154,267.744 279.731,276.140 269.470,276.140C262.212,276.140 257.861,272.038 257.861,266.128C257.861,260.576 262.338,256.737 270.916,255.149C279.689,253.519 284.110,251.517 286.140,246.711L286.140,254.679L286.154,254.665Z",
+  "M403.346,242.416L403.346,284.012L389.692,284.012L389.692,247.484C389.692,237.002 386.425,231.451 378.083,231.451C369.741,231.451 365.264,238.480 365.264,251.945L365.264,284.012L351.722,284.012L351.722,247.484C351.722,237.403 348.497,231.451 340.238,231.451C330.812,231.451 327.183,239.764 327.183,251.945L327.183,284.012L313.405,284.012L313.405,221.673L327.183,221.673L327.183,235.787L327.308,235.787C329.449,226.023 335.316,219.988 345.202,219.988C355.087,219.988 361.385,225.291 363.818,234.710C366.126,225.650 372.271,219.988 381.712,219.988C394.878,219.988 403.346,228.302 403.346,242.416Z",
+  "M451.938,219.988C441.496,219.988 434.586,225.775 431.639,234.461L431.639,221.673L417.138,221.673L417.138,308.000L431.514,308.000L431.514,271.210L431.639,271.210C434.837,280.628 441.510,285.807 451.938,285.807C468.497,285.807 480.342,272.066 480.342,252.649C480.342,233.370 468.497,219.988 451.938,219.988ZM448.365,274.248C436.894,274.248 430.540,265.865 430.540,252.842C430.540,239.819 437.659,231.437 448.365,231.437C459.070,231.437 466.189,240.220 466.189,252.842C466.189,265.465 459.070,274.248 448.365,274.248Z",
+  "M599.000,283.736L599.000,284.122L542.858,284.122L542.858,283.736C550.950,279.123 556.539,274.441 561.572,269.539L584.624,269.539L599.000,283.736ZM585.097,210.059L570.873,196.000L570.456,196.000C570.456,196.000 570.693,222.212 546.807,246.048C523.435,269.373 495.934,269.428 495.934,269.428L495.934,269.843L510.436,284.150C510.436,284.150 537.533,284.426 561.461,260.769C585.305,237.196 585.111,210.073 585.111,210.073L585.097,210.059Z"
+];
+const BOX = [[205.0, 219.864, 40.904, 64.148], [243.957, 219.878, 55.6, 65.708], [313.405, 219.988, 89.941, 64.024], [417.138, 219.988, 63.204, 88.012], [495.934, 196.0, 103.066, 88.15]];
+const LOGO_W = 394, LOGO_H = 112, LOGO_L = 205, LOGO_T = 196;  // the wordmark's box inside LOGO
+
+const TEX_W = 1536, TEX_H = Math.round(1536 / 3.55);
+
+function scratch(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+function makeGrip() {
+  const c = scratch(TEX_W, TEX_H), x = c.getContext('2d');
+  x.fillStyle = '#141312';
+  x.fillRect(0, 0, TEX_W, TEX_H);
+  // grit
+  for (let i = 0; i < 70000; i++) {
+    const v = 40 + Math.random() * 90 | 0;
+    x.fillStyle = `rgba(${v},${v},${v},${0.05 + Math.random() * 0.2})`;
+    x.fillRect(Math.random() * TEX_W, Math.random() * TEX_H, 1 + Math.random() * 1.6, 1 + Math.random() * 1.6);
+  }
+  // faded Ramp logo, worn into the grip
+  const l = scratch(TEX_W, TEX_H), lx = l.getContext('2d');
+  const s = TEX_W * 0.6 / LOGO_W;
+  lx.translate(TEX_W / 2 - LOGO_W * s / 2, TEX_H / 2 - LOGO_H * s / 2);
+  lx.scale(s, s);
+  lx.translate(-LOGO_L, -LOGO_T);
+  lx.fillStyle = 'rgba(214,211,203,0.30)';
+  LOGO.forEach(d => lx.fill(new Path2D(d), 'evenodd'));
+  lx.setTransform(1, 0, 0, 1, 0, 0);
+  lx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 38000; i++) {
+    lx.fillStyle = `rgba(0,0,0,${0.2 + Math.random() * 0.6})`;
+    lx.fillRect(Math.random() * TEX_W, Math.random() * TEX_H, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
+  x.drawImage(l, 0, 0);
+  return fromCanvas(c);
+}
+
+function makeUnderside() {
+  const c = scratch(TEX_W, TEX_H), x = c.getContext('2d');
+  x.fillStyle = SOLAR;
+  x.fillRect(0, 0, TEX_W, TEX_H);
+  for (let i = 0; i < 9000; i++) {
+    x.fillStyle = `rgba(12,10,8,${Math.random() * 0.035})`;
+    x.fillRect(Math.random() * TEX_W, Math.random() * TEX_H, 2, 2);
+  }
+  // the Ramp mark, black, centred
+  const s = TEX_H * 0.6 / 19;
+  x.save();
+  x.translate(TEX_W / 2 - 19 * s / 2, TEX_H / 2 - 19 * s / 2);
+  x.scale(s, s);
+  x.fillStyle = INK;
+  x.fill(new Path2D(RAMP_MARK));
+  x.restore();
+  return fromCanvas(c);
+}
+
+// canvas -> p5.Image (static, so it uploads to the GPU once)
+function fromCanvas(c) {
+  const img = createImage(c.width, c.height);
+  img.drawingContext.drawImage(c, 0, 0);
+  img.setModified(true);
+  return img;
+}
