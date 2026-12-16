@@ -53,15 +53,17 @@ const deck = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
   yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0,
   air: false, catch: false, tried: false, settle: 1, grab: null, lR: 0, lP: 0, ollie: false,
-  roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0, planPitch: 0,
+  roll0: 0, yaw0: 0, planRoll: 0, planYaw: 0, planPitch: 0, flex: 0, flexV: 0,
 };
 let gripTex, underTex, topGeom, bottomGeom, sideGeom, SAMPLES;
 // the Blender fingerboard (?classic brings back the procedural one). Its length runs along z, up is -y, and the
 // wheels bottom out at y = +0.915, in a model that is 9.628 long
 const MODEL = !new URLSearchParams(location.search).has('classic');
 const MODEL_LEN = 9.628, MODEL_WHEEL_Y = 0.915;
-let boardModel, boardTex;
-const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };   // last physics step, so drawing can blend between steps
+let boardModel, boardTex, baseY, bentGid = 0, bentAmp = 0;
+const FLEX_K = 900, FLEX_C = 26;   // the deck's bend springs back: about 5 swings a second, dying out in a quarter of a second
+const FLEX_MAX = 0.5;              // model units the middle dips at full bend (the model is 9.6 long)
+const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, flex: 0 };   // last physics step, so drawing can blend between steps
 const pointer = { x: -1e4, y: -1e4 };
 let press = null, streak = 0, best = +(localStorage.getItem('techdeck-best') || 0), hudCtx, acc = 0, flashTimer;
 const el = id => document.getElementById(id);
@@ -171,6 +173,21 @@ function smooth(img) {
   } catch (e) { /* plain filtering is fine */ }
 }
 
+// bow the model: the middle dips and the ends lift, while the wheels stay where they are
+function bendModel(f) {
+  const amp = Math.round(clamp(f, -0.6, 1.4) * FLEX_MAX * 200) / 200;
+  if (amp === bentAmp) return;
+  const v = boardModel.vertices;
+  if (!baseY) baseY = Float32Array.from(v, p => p.y);
+  for (let i = 0; i < v.length; i++) {
+    const u = v[i].z / (MODEL_LEN / 2);
+    v[i].y = baseY[i] + amp * ((1 - u * u) - 0.556);   // +y is down
+  }
+  freeGeometry(boardModel);
+  boardModel.gid = 'board-bend-' + (++bentGid);
+  bentAmp = amp;
+}
+
 // ---------- setup ----------
 function preload() {
   if (!MODEL) return;
@@ -245,7 +262,7 @@ function bindInput() {
 function ready() { return !deck.air && deck.settle > 0.12 && Math.abs(deck.wr) + Math.abs(deck.wp) < 2 && Math.abs(deck.wy) < 6; }
 
 function reset() {
-  Object.assign(deck, { grab: null, lR: 0, lP: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  Object.assign(deck, { grab: null, lR: 0, lP: 0, flex: 0, flexV: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   deck.z = restHeight();
   keepPrev();
 }
@@ -373,7 +390,11 @@ function tryCatch(px, py) {
     d.catch = true;
     d.vz = Math.min(d.vz, -3.2 * L);    // the foot pushes it down: it plants instead of bouncing
     pulse(at[0], at[1], 'hit');
-  } else { flash(d.vz >= 0 ? 'too early' : 'mistimed', 'meh'); pulse(at[0], at[1], 'late'); }
+    d.flexV += 26;                      // the foot comes down: the deck starts to bow
+  } else {
+    flash(nz <= 0 ? 'grip side down' : nz <= Math.cos(CATCH_TILT * Math.PI / 180) ? 'not flat yet' : d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
+    pulse(at[0], at[1], 'late');
+  }
 }
 
 // ---------- physics ----------
@@ -383,6 +404,7 @@ function step(dt) {
   d.vz -= g * dt;
   d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
   d.yaw += d.wy * dt; d.pitch += d.wp * dt; d.roll += d.wr * dt;
+  d.flexV += (-FLEX_K * d.flex - FLEX_C * d.flexV) * dt; d.flex += d.flexV * dt;   // the stomp bends the deck, then it springs back
 
   // a finger held on a tail: that end dips, and angling the finger tips the board sideways
   const cs = Math.cos(d.yaw), sn = Math.sin(d.yaw), flipped = Math.abs(Math.round(d.roll / Math.PI)) % 2 === 1 ? -1 : 1;
@@ -436,6 +458,7 @@ function step(dt) {
 
 function landed(nz) {
   const d = deck;
+  if (d.catch) { groundPulse(d.x, d.y); d.flexV += 40; }   // planted: the board bows once more and a ring spreads over the floor
   if (PREVIEW) return;
   if (!d.planRoll && !d.planYaw && !d.planPitch) {          // a plain ollie: nice, but it does not count towards the streak
     flash(d.catch ? 'ollie' : 'ollie · sloppy', d.catch ? 'good' : 'meh');
@@ -478,7 +501,27 @@ function flash(text, kind) {
 // a ring where you clicked: solar = stomped, grey = too early / late, faint = missed the board
 const pulses = [];
 function pulse(x, y, kind) { pulses.push({ x, y, kind, t: performance.now() }); }
+const groundPulses = [];
+function groundPulse(x, y) { groundPulses.push({ x, y, t: performance.now() }); }
+function drawGroundPulses() {
+  const now = performance.now(), c = hudCtx, L = deckLength();
+  for (let i = groundPulses.length - 1; i >= 0; i--) {
+    const p = groundPulses[i], k = (now - p.t) / 650;
+    if (k >= 1) { groundPulses.splice(i, 1); continue; }
+    const e = 1 - Math.pow(1 - k, 3);
+    for (const [w, col, extra] of [[7 * (1 - k) + 1, INK, 0], [3.5 * (1 - k) + 0.5, SOLAR, 0], [2 * (1 - k) + 0.5, INK, 0.28]]) {
+      const r = L * (0.3 + 0.85 * e + extra * e);
+      c.save(); c.globalAlpha = (1 - k) * (extra ? 0.5 : 1); c.strokeStyle = col; c.lineWidth = w; c.beginPath();
+      for (let a = 0; a <= 48; a++) {      // a circle on the floor, seen in perspective
+        const t = a / 48 * TWO_PI_, q = project(p.x + r * Math.cos(t), p.y + r * Math.sin(t), 0);
+        a ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]);
+      }
+      c.stroke(); c.restore();
+    }
+  }
+}
 function drawPulses() {
+  drawGroundPulses();
   const now = performance.now(), c = hudCtx;
   for (let i = pulses.length - 1; i >= 0; i--) {
     const p = pulses[i], k = (now - p.t) / (p.kind === 'hit' ? 520 : 380);
@@ -601,6 +644,7 @@ function draw() {
     translate(0, 0, -0.37 * W + MODEL_WHEEL_Y * sc);
     scale(sc);
     applyMatrix(0, -1, 0, 0,  0, 0, -1, 0,  1, 0, 0, 0,  0, 0, 0, 1);
+    bendModel(d.flex);
     texture(boardTex); model(boardModel);
     pop();
     if (!mipped) { smooth(boardTex); mipped = true; }
