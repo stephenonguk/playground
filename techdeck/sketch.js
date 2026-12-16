@@ -358,20 +358,6 @@ function fits(z0, vz) {
   const L = deckLength(), peak = z0 + (vz * L) ** 2 / (2 * GRAVITY * L);
   return project(deck.x, deck.y, peak + 0.45 * L)[1] >= Math.max(24, height * 0.06);
 }
-// the highest the board may rest on the page, so even the smallest pop stays in view
-let topKey = '', topVal = 0;
-function topLimit() {
-  const key = width + 'x' + height; if (key === topKey) return topVal;   // only changes with the page size
-  const L = deckLength(), peak = restHeight() + (POP_MIN * L) ** 2 / (2 * GRAVITY * L), floor = Math.max(24, height * 0.06);
-  let lo = -height, hi = height;                      // project() rises as y falls, so search for where it crosses the floor
-  for (let i = 0; i < 14; i++) {
-    const mid = (lo + hi) / 2;
-    if (project(0, mid, peak + 0.45 * L)[1] >= floor) hi = mid; else lo = mid;
-  }
-  topKey = key; topVal = hi;
-  return hi;
-}
-
 // where the board is on the screen: a point in the world, seen from the camera
 function project(x, y, z) {
   const D = (height / 2) / Math.tan(FOV / 2), t = VIEW_TILT * Math.PI / 180, sn = Math.sin(t), cs = Math.cos(t);
@@ -496,15 +482,20 @@ function step(dt) {
     d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
   } else d.settle = 0;
 
-  // keep it on the page (a wall only bounces it when it is moving into the wall)
-  // the edges of what you can see, on the floor: nearer the camera the page is narrower in the world
-  const rest = restHeight(), my = Math.min(height / 2 - 0.8 * L, unproject(width / 2, height, rest)[1] - 0.75 * L);
-  const mx = Math.max(0, unproject(width, project(0, clamp(d.y, -height, my), rest)[1], rest)[0] - 0.65 * L);
-  const top = Math.max(-my, topLimit());
-  if (d.x > mx) { d.x = mx; if (d.vx > 0) d.vx *= -0.3; }
-  if (d.x < -mx) { d.x = -mx; if (d.vx < 0) d.vx *= -0.3; }
-  if (d.y > my) { d.y = my; if (d.vy > 0) d.vy *= -0.3; }
-  if (d.y < top) { d.y = top; if (d.vy < 0) d.vy *= -0.3; }
+  wrap(d, L);
+}
+
+// off one edge of the page, back on the opposite one (left / right and top / bottom). Worked out on the screen,
+// where the board sits on the floor, so it reappears at the same height (or across) it left at, whatever the perspective
+function wrap(d, L) {
+  const rest = restHeight(), m = 0.62 * L, s = project(d.x, d.y, rest);   // m: far enough out that the board has fully gone
+  let sx = s[0], sy = s[1];
+  if (sx > width + m && d.vx > 0) sx -= width + 2 * m; else if (sx < -m && d.vx < 0) sx += width + 2 * m;
+  if (sy > height + m && d.vy > 0) sy -= height + 2 * m; else if (sy < -m && d.vy < 0) sy += height + 2 * m;
+  if (sx === s[0] && sy === s[1]) return;
+  const g = unproject(sx, sy, rest);
+  d.x = g[0]; d.y = g[1]; prev.x = d.x; prev.y = d.y;   // (no smear across the page between frames)
+  d.push = null;                                       // a push lets go when the board leaves the page
 }
 
 function landed(nz) {
