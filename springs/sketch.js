@@ -6,6 +6,10 @@
 // clears a round hole in the field: nothing gets inside a circle that wraps
 // the whole logo, so no coin ever touches it.
 //
+// The game: every coin the logo touches is hoovered into it. The clock starts
+// on the first coin and stops on the last one on screen; the fastest clear is
+// kept in localStorage. Click after a clear to deal a fresh grid.
+//
 // The coins are the Bills coin (lib/coin.js). Drawing hundreds of them every
 // frame would be too slow, so one coin's full spin is rendered once at load
 // into a single sprite sheet, and each coin just copies the frame for its
@@ -62,6 +66,21 @@ let rows = 0;
 let waves = [];
 const logo = { x: 0, y: 0, vx: 0, vy: 0, rot: 0 };
 
+// The game
+const FLY_TIME = 0.28;   // seconds a collected coin takes to fly into the logo
+const RESTART_LOCK = 0.9; // seconds after a clear before a click deals again
+const BEST_KEY = 'coin-grid-best';
+const game = {
+  phase: 'ready',        // ready → playing (first coin) → done (last coin)
+  start: 0, end: 0,
+  got: 0, total: 0,
+  pop: 0,                // counter bump on each coin, decays
+  best: Number(localStorage.getItem(BEST_KEY)) || 0,
+  newBest: false,
+};
+let steering = false;    // the cursor is on the canvas (an idle logo collects nothing)
+const now = () => millis() / 1000;
+
 function setup() {
   createCanvas(windowWidth, windowHeight);
   logoPath = new Path2D(RAMP_PATH);
@@ -101,9 +120,16 @@ function build() {
     for (let i = 0; i < cols; i++) {
       const hx = ox + i * GAP;
       const hy = oy + j * GAP;
-      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, fx: 0, fy: 0, a: 0, w: 0, tw: 0, nb: null });
+      // Every coin that shows at all counts; the grid runs a row past each
+      // edge, and those fully off screen don't.
+      const play = hx > -R * 0.6 && hx < width + R * 0.6 && hy > -R * 0.6 && hy < height + R * 0.6;
+      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, fx: 0, fy: 0, a: 0, w: 0, tw: 0, nb: null, play, got: null });
     }
   }
+  game.phase = 'ready';
+  game.got = 0;
+  game.total = dots.filter((d) => d.play).length;
+  game.newBest = false;
   // Each coin's up/down/left/right neighbours, worked out once.
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -119,7 +145,8 @@ function build() {
 
 function target() {
   const inside = mouseX > 0 && mouseY > 0 && mouseX < width && mouseY < height;
-  if (inside && (mouseX !== 0 || mouseY !== 0)) {
+  steering = inside && (mouseX !== 0 || mouseY !== 0);
+  if (steering) {
     return [mouseX, mouseY];
   }
   // No cursor: the logo idles round a slow loop.
@@ -193,6 +220,9 @@ function stepDots(dt) {
 
   for (let q = 0; q < dots.length; q++) {
     const d = dots[q];
+    if (d.got) {
+      continue;
+    }
     const ux = d.x - d.hx;
     const uy = d.y - d.hy;
     let fx = -HOME * ux - DAMP * d.vx;
@@ -242,6 +272,9 @@ function stepDots(dt) {
   }
   const keep = Math.pow(SPIN_FRICTION, dt);
   for (const d of dots) {
+    if (d.got) {
+      continue;
+    }
     d.vx += d.fx * dt;
     d.vy += d.fy * dt;
     d.x += d.vx * dt;
@@ -273,8 +306,38 @@ function stepDots(dt) {
         d.vy -= (uy / u) * out;
       }
     }
-    // Last word: nothing gets inside the clearing.
-    collideLogo(d);
+    // Last word: nothing gets inside the clearing, and a coin that touches
+    // it is collected.
+    if (collideLogo(d) && d.play && steering && game.phase !== 'done') {
+      collect(d);
+    }
+  }
+}
+
+function collect(d) {
+  const t = now();
+  d.got = { at: t, x: d.x, y: d.y, a: d.a };
+  // Gone from the mesh: it sits at home, so its neighbours feel nothing odd.
+  d.x = d.hx;
+  d.y = d.hy;
+  d.vx = d.vy = 0;
+  game.got++;
+  game.pop = 1;
+  if (game.phase === 'ready') {
+    game.phase = 'playing';
+    game.start = t;
+  }
+  if (game.got >= game.total) {
+    game.phase = 'done';
+    game.end = t;
+    const time = game.end - game.start;
+    if (!game.best || time < game.best) {
+      game.best = time;
+      game.newBest = true;
+      try {
+        localStorage.setItem(BEST_KEY, String(time));
+      } catch (e) {}
+    }
   }
 }
 
@@ -297,8 +360,24 @@ function draw() {
     const n = SPIN_FRAMES;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const t = now();
     for (let q = 0; q < dots.length; q++) {
       const d = dots[q];
+      if (d.got) {
+        // Collected: a quick swoop into the logo, shrinking and spinning.
+        const u = (t - d.got.at) / FLY_TIME;
+        if (u >= 1) {
+          continue;
+        }
+        const e = u * u;
+        const fx = d.got.x + (logo.x - d.got.x) * e;
+        const fy = d.got.y + (logo.y - d.got.y) * e;
+        const sz = cell * (1 - 0.8 * u);
+        const ff = ((Math.round(((d.got.a + u * 14) / TWO_PI) * n) % n) + n) % n;
+        ctx.drawImage(sheet, (ff % sc) * cell, Math.floor(ff / sc) * cell, cell, cell,
+          Math.round(fx * pd - sz / 2), Math.round(fy * pd - sz / 2), Math.round(sz), Math.round(sz));
+        continue;
+      }
       const x = Math.round((d.x - half) * pd);
       const y = Math.round((d.y - half) * pd);
       if (x > width * pd || y > height * pd || x < -cell || y < -cell) {
@@ -311,6 +390,88 @@ function draw() {
   }
 
   drawLogo();
+  drawHud();
+}
+
+// m:ss.t
+function fmt(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
+}
+
+// A label over a rounded chip, as in Receipt Blaster: yellow chip, black ink.
+function chip(ctx, x, y, label, text, align, pop) {
+  const k = Math.min(1, Math.max(0.65, width / 900));
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `850 ${34 * k}px InterV, sans-serif`;
+  const cw = ctx.measureText(text).width + 28 * k;
+  const ch = 50 * k;
+  const x0 = align === 'right' ? x - cw : x;
+  const y0 = y - ch;
+  const s = 1 + 0.12 * pop;
+  ctx.translate(align === 'right' ? x : x0, y);
+  ctx.scale(s, s);
+  ctx.translate(-(align === 'right' ? x : x0), -y);
+  ctx.fillStyle = INK;
+  ctx.font = `800 ${13 * k}px InterV, sans-serif`;
+  ctx.textAlign = align;
+  ctx.fillText(label, align === 'right' ? x - 2 * k : x0 + 2 * k, y0 - 9 * k);
+  ctx.textAlign = 'left';
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, cw, ch, 12 * k);
+  ctx.fillStyle = '#E4F222';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.font = `850 ${34 * k}px InterV, sans-serif`;
+  ctx.fillText(text, x0 + 14 * k, y0 + ch / 2 + 12 * k);
+  ctx.restore();
+}
+
+function drawHud() {
+  const ctx = drawingContext;
+  const k = Math.min(1, Math.max(0.65, width / 900));
+  const pad = 22 * k;
+  game.pop *= Math.exp(-deltaTime / 1000 * 9);
+  const t = now();
+  const time = game.phase === 'ready' ? 0 : (game.phase === 'done' ? game.end : t) - game.start;
+  chip(ctx, pad, height - pad, 'COINS', `${game.got}/${game.total}`, 'left', game.pop);
+  chip(ctx, width - pad, height - pad, game.best ? `BEST ${fmt(game.best)}` : 'FASTEST WINS', fmt(time), 'right', 0);
+
+  if (game.phase === 'ready' && game.got === 0) {
+    banner(ctx, 'COLLECT EVERY COIN', 'The clock starts on your first one', k);
+  } else if (game.phase === 'done') {
+    const lines = game.newBest ? 'NEW BEST!' : `Best ${fmt(game.best)}`;
+    const again = t - game.end > RESTART_LOCK ? ' · Click to go again' : '';
+    banner(ctx, `ALL ${game.total} IN ${fmt(game.end - game.start)}`, lines + again, k);
+  }
+}
+
+// A big line and a small one, centred, on a black plate.
+function banner(ctx, big, small, k) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${44 * k}px InterV, sans-serif`;
+  const bw = Math.max(ctx.measureText(big).width, 200 * k) + 48 * k;
+  const bh = 104 * k;
+  const cx = width / 2, cy = height / 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, 14 * k);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.fillText(big, cx, cy - 14 * k);
+  ctx.font = `700 ${16 * k}px InterV, sans-serif`;
+  ctx.fillText(small, cx, cy + 26 * k);
+  ctx.restore();
 }
 
 function drawLogo() {
@@ -328,6 +489,13 @@ function drawLogo() {
 }
 
 function mousePressed() {
+  // After a clear, a click deals a fresh grid.
+  if (game.phase === 'done') {
+    if (now() - game.end > RESTART_LOCK) {
+      build();
+    }
+    return;
+  }
   waves.push({ x: logo.x, y: logo.y, r: 0 });
 }
 

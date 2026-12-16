@@ -166,6 +166,14 @@ function makeReceipt(awayFrom) {
     wonk: Array.from({ length: lines + 2 }, () => ({ dx: random(-4, 4), dy: random(-1.6, 1.6), a: random(-0.05, 0.05) })),
     due: random(DUE[0], DUE[1]),
     dying: null, // { at, stamp } once it's overdue or blocked
+    // A fake hides a skull behind it that keeps peeking out over one edge.
+    skull: {
+      edge: random(['top', 'top', 'left', 'right']),
+      at: random(-0.28, 0.28), // where along that edge, as a share of its length
+      phase: random(),
+      rate: random(0.45, 0.7), // peeks per second
+      tilt: random(-0.35, 0.35),
+    },
   };
 }
 
@@ -414,6 +422,9 @@ function drawReceipt(ctx, r) {
     const ly = -0.7 * d;
     return [(lx * Math.cos(a) - ly * Math.sin(a)) / s, (lx * Math.sin(a) + ly * Math.cos(a)) / s];
   };
+  if (r.fraud) {
+    drawSkull(ctx, r);
+  }
   receiptPath(ctx, w, h);
   ctx.fillStyle = r.fraud ? FAKE_SHADE : PAPER_SHADE;
   ctx.fill();
@@ -535,6 +546,96 @@ function drawReceipt(ctx, r) {
     ctx.fillText(r.dying.stamp, 0, 2 * k);
     ctx.restore();
   }
+  ctx.restore();
+}
+
+// How far a fake's skull is out from behind it, 0 (hidden) to 1: it pops up
+// fast, has a look round, ducks back down and stays hidden for a while.
+function skullPeek(r) {
+  if (r.dying) {
+    return 0;
+  }
+  const u = (clock * r.skull.rate + r.skull.phase) % 1;
+  const ease = (t) => t * t * (3 - 2 * t);
+  if (u < 0.1) return ease(u / 0.1);
+  if (u < 0.5) return 1;
+  if (u < 0.6) return 1 - ease((u - 0.5) / 0.1);
+  return 0;
+}
+
+// A cartoon skull behind a fake receipt, drawn in the receipt's own space
+// before its paper, so the paper hides its lower half. Same flat look as the
+// receipts: white bone, thick black outline, black sockets.
+function drawSkull(ctx, r) {
+  const peek = skullPeek(r);
+  if (peek <= 0.001) {
+    return;
+  }
+  const { w, h, k } = r;
+  const S = Math.min(w, h) * 0.5; // skull height
+  const sk = r.skull;
+  ctx.save();
+  // Anchor on the chosen edge, then turn so the skull's "up" points outwards.
+  if (sk.edge === 'top') {
+    ctx.translate(sk.at * w, -h / 2);
+  } else if (sk.edge === 'left') {
+    ctx.translate(-w / 2, sk.at * h);
+    ctx.rotate(-Math.PI / 2);
+  } else {
+    ctx.translate(w / 2, sk.at * h);
+    ctx.rotate(Math.PI / 2);
+  }
+  // Rise out from behind the edge, leaning and looking round while it's up.
+  const look = Math.sin(clock * 5 + sk.phase * 9) * 0.12 * peek;
+  ctx.translate(0, S * 0.62 - peek * S * 1.02);
+  ctx.rotate(sk.tilt * peek + look);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = INK;
+
+  const cr = S * 0.42; // cranium radius
+  const jw = S * 0.5, jh = S * 0.3, jy = S * 0.12; // jaw
+  const bone = () => {
+    ctx.beginPath();
+    ctx.arc(0, -S * 0.08, cr, Math.PI * 0.82, Math.PI * 2.18);
+    ctx.roundRect(-jw / 2, jy, jw, jh, [0, 0, jh * 0.45, jh * 0.45]);
+  };
+  // Shadow tone, then bone nudged up-left, as the receipts are lit.
+  bone();
+  ctx.fillStyle = PAPER_SHADE;
+  ctx.fill();
+  ctx.save();
+  bone();
+  ctx.clip();
+  ctx.translate(-S * 0.05, -S * 0.06);
+  bone();
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.restore();
+  bone();
+  ctx.stroke();
+
+  // Sockets, nose, teeth.
+  ctx.fillStyle = INK;
+  for (const sx of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(sx * S * 0.17, -S * 0.04, S * 0.12, S * 0.14, sx * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, S * 0.08);
+  ctx.lineTo(-S * 0.05, S * 0.17);
+  ctx.lineTo(S * 0.05, S * 0.17);
+  ctx.closePath();
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (const tx of [-0.12, 0, 0.12]) {
+    ctx.moveTo(tx * S, jy + jh * 0.35);
+    ctx.lineTo(tx * S, jy + jh * 0.95);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 
