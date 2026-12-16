@@ -1,18 +1,15 @@
-// ramp logo on one line.
-//   the shape under the cursor squeezes and the others stretch
-//   move left and the logo grows to the height of the page
-//   hover the logo and it bends up into a quarter pipe
+// ramp on one line: the letter under the cursor squeezes and the others stretch to fill the row.
+// Lower cursor = harder squeeze. Move the cursor off the page to relax back to the logo.
+// PAD sets the breathing room around it.
 
 const BG = '#E4F222';        // Ramp Solar
 const INK = '#0C0A08';
-const ASPECT = 2000 / 620;   // shape of the flat, wide logo
-const SHRINK = 0.35;         // width factor of the shape under the cursor
-const GROW = 2.8;            // width factor of the shape furthest from it
-const RAMP_ANGLE = 90;       // how far up the wall the right-hand end goes, in degrees
-const FLAT = 0.35;           // share of the logo that stays on the flat floor
+const ASPECT = 2000 / 620;   // shape of the wide artboard
+const PAD = 0.08;            // space either side of the logo, as a share of the width
+const SHRINK = 0.35;         // width factor of the letter under the cursor
+const GROW = 2.8;            // width factor of the letter furthest from it
 const DAMP = 0.72;           // below 1 gives a little overshoot
-const FREQ = [2.2, 2.05, 1.9, 1.75, 1.6];  // spring speed per shape (Hz), so each trails the one before
-const BASELINE = 284;        // in the logo's own units
+const FREQ = [2.2, 2.05, 1.9, 1.75, 1.6];  // spring speed per letter (Hz), so each trails the one before
 
 // official wordmark letters, r a m p, then the mark
 const LOGO = [
@@ -23,20 +20,18 @@ const LOGO = [
   "M599.000,283.736L599.000,284.122L542.858,284.122L542.858,283.736C550.950,279.123 556.539,274.441 561.572,269.539L584.624,269.539L599.000,283.736ZM585.097,210.059L570.873,196.000L570.456,196.000C570.456,196.000 570.693,222.212 546.807,246.048C523.435,269.373 495.934,269.428 495.934,269.428L495.934,269.843L510.436,284.150C510.436,284.150 537.533,284.426 561.461,260.769C585.305,237.196 585.111,210.073 585.111,210.073L585.097,210.059Z"
 ];
 const BOX = [[205.0, 219.864, 40.904, 64.148], [243.957, 219.878, 55.6, 65.708], [313.405, 219.988, 89.941, 64.024], [417.138, 219.988, 63.204, 88.012], [495.934, 196.0, 103.066, 88.15]];
+
 const TOP = Math.min(...BOX.map(b => b[1]));
 const BOTTOM = Math.max(...BOX.map(b => b[1] + b[3]));
 const NATURAL = BOX.reduce((sum, b) => sum + b[2], 0);
 const CENTRES = BOX.map((b, i) => (BOX.slice(0, i).reduce((s, o) => s + o[2], 0) + b[2] / 2) / NATURAL);
 
 const letters = FREQ.map(freq => ({ v: 0, vel: 0, freq }));  // v = log of the width factor
-const tall = { v: 0, vel: 0, freq: 2.0 };   // 0 = wide, 1 = full page height
-const bend = { v: 0, vel: 0, freq: 1.7 };   // 0 = flat, 1 = full ramp
-let glyphs, pointing = false, shownHeight = 0, held = false;
-window.bendRamp = on => { held = on; };  // lets the playground tile bend it
+let paths, pointing = false;
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
-  glyphs = LOGO.map(flatten);
+  paths = LOGO.map(d => new Path2D(d));
   document.documentElement.addEventListener('pointerleave', () => { pointing = false; });
 }
 function windowResized() { resizeCanvas(windowWidth, windowHeight); }
@@ -44,46 +39,10 @@ function mouseMoved() { pointing = true; }
 function mouseDragged() { pointing = true; }
 function mousePressed() { pointing = true; }
 
-// break each outline into short straight pieces so it can be bent
-function flatten(d) {
-  const shapes = [];
-  let cur, shape;
-  for (const [, cmd, args] of d.matchAll(/([MLCZ])([^MLCZ]*)/g)) {
-    const n = (args.match(/-?[\d.]+/g) || []).map(Number);
-    if (cmd === 'M') {
-      cur = n;
-      shape = [cur];
-      shapes.push(shape);
-    } else if (cmd === 'L') {
-      const steps = max(1, ceil(dist(cur[0], cur[1], n[0], n[1]) / 1.5));
-      for (let i = 1; i <= steps; i++) shape.push([lerp(cur[0], n[0], i / steps), lerp(cur[1], n[1], i / steps)]);
-      cur = n;
-    } else if (cmd === 'C') {
-      for (let i = 1; i <= 24; i++) {
-        shape.push([bezierPoint(cur[0], n[0], n[2], n[4], i / 24), bezierPoint(cur[1], n[1], n[3], n[5], i / 24)]);
-      }
-      cur = [n[4], n[5]];
-    }
-  }
-  return shapes;
-}
-
-// a quarter pipe: flat floor, then a circular arc up to a vertical wall.
-// Gives [x, y, slope] at any point s (0 to 1) along it, with y pointing up.
-function surface(s, length, angle) {
-  const flat = FLAT * length, d = s * length;
-  if (d <= flat || Math.abs(angle) < 0.001) return [d, 0, 0];
-  const radius = (length - flat) / angle;
-  const slope = (d - flat) / radius;
-  return [flat + radius * Math.sin(slope), radius * (1 - Math.cos(slope)), slope];
-}
-
-function spring(s, to, dt, n) {
-  const w = TWO_PI * s.freq;
-  for (let k = 0; k < n; k++) {
-    s.vel += (w * w * (to - s.v) - 2 * DAMP * w * s.vel) * dt;
-    s.v += s.vel * dt;
-  }
+function artboard() {
+  const w = min(width, height * ASPECT) * (1 - 2 * PAD);
+  const h = w / ASPECT;
+  return { x: (width - w) / 2, y: (height - h) / 2, w, h };
 }
 
 // cursor x as a position in the row: 0 = on the r, 4 = on the mark
@@ -95,71 +54,43 @@ function letterAt(u) {
   return BOX.length - 1;
 }
 
-function targets() {
+function targets(a) {
   if (!pointing) return letters.map(() => 0);
-  const j = letterAt(mouseX / width);
-  const strength = map(constrain(mouseY / height, 0, 1), 0, 1, 0.55, 1);
+  const j = letterAt((mouseX - a.x) / a.w);
+  const strength = map(constrain((mouseY - a.y) / a.h, 0, 1), 0, 1, 0.55, 1);
   return letters.map((_, i) =>
     strength * (Math.log(GROW) * abs(i - j) / (BOX.length - 1) + Math.log(SHRINK) * Math.exp(-sq((i - j) / 0.75))));
 }
 
-// the logo is always centred, so hovering is just being within its current height
-function hovering() {
-  return pointing && abs(mouseY - height / 2) <= shownHeight / 2;
-}
-
 function draw() {
+  const a = artboard();
+  const to = targets(a);
   const n = 8, dt = Math.min(deltaTime, 50) / 1000 / n;
-  // full height once the cursor is near the left edge, wide near the right
-  spring(tall, pointing ? constrain(map(mouseX / width, 0.9, 0.08, 0, 1), 0, 1) : 0, dt, n);
-  spring(bend, held || hovering() ? 1 : 0, dt, n);
-  const to = targets();
-  letters.forEach((l, i) => spring(l, to[i], dt, n));
-
-  // 1. lay the shapes out flat along the width
-  const m = max(4, width * 0.007);  // outer margin
-  const g = max(3, width * 0.004);  // gap between shapes
-  const length = width - 2 * m;
-  const unit = (min(width / ASPECT, height) - 2 * m) / (BOTTOM - TOP);
-  const sizes = letters.map((l, i) => BOX[i][2] * Math.exp(l.v));
-  const total = sizes.reduce((s, v) => s + v, 0);
-  const room = length - (BOX.length - 1) * g;
-
-  // 2. bend them onto the quarter pipe, keeping each one square to the surface
-  const angle = radians(RAMP_ANGLE) * bend.v;
-  let start = 0, left = Infinity, right = -Infinity, low = Infinity, high = -Infinity;
-  const bent = glyphs.map((shapes, i) => {
-    const w = room * sizes[i] / total;
-    const [bx, , bw] = BOX[i];
-    const out = shapes.map(shape => shape.map(([px, py]) => {
-      const [sx, sy, slope] = surface((start + (px - bx) / bw * w) / length, length, angle);
-      const up = (BASELINE - py) * unit;
-      const x = sx - Math.sin(slope) * up, y = sy + Math.cos(slope) * up;
-      left = Math.min(left, x); right = Math.max(right, x);
-      low = Math.min(low, y); high = Math.max(high, y);
-      return [x, y];
-    }));
-    start += w + g;
-    return out;
+  letters.forEach((l, i) => {
+    const w = TWO_PI * l.freq;
+    for (let k = 0; k < n; k++) {
+      l.vel += (w * w * (to[i] - l.v) - 2 * DAMP * w * l.vel) * dt;
+      l.v += l.vel * dt;
+    }
   });
 
-  // 3. fit the result to the page: in proportion when wide, filling the height when grown
-  const most = height - 2 * m;
-  const fitX = length / (right - left), fitY = most / (high - low);
-  const kx = lerp(Math.min(fitX, fitY), fitX, tall.v);
-  const ky = lerp(Math.min(fitX, fitY), fitY, tall.v);
-  shownHeight = (high - low) * ky;
-  const edge = m + (length - (right - left) * kx) / 2, top = (height - shownHeight) / 2;
-
   background(BG);
+  const m = max(4, a.w * 0.007);  // outer margin
+  const g = max(3, a.w * 0.004);  // gap between letters
+  const sizes = letters.map((l, i) => BOX[i][2] * Math.exp(l.v));
+  const total = sizes.reduce((s, v) => s + v, 0);
+  const room = a.w - 2 * m - (BOX.length - 1) * g;
   const ctx = drawingContext;
-  ctx.fillStyle = INK;
-  bent.forEach(shapes => {
-    ctx.beginPath();
-    shapes.forEach(shape => {
-      shape.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](edge + (x - left) * kx, top + (high - y) * ky));
-      ctx.closePath();
-    });
-    ctx.fill('evenodd');
+  let x = a.x + m;
+  sizes.forEach((size, i) => {
+    const w = room * size / total;
+    ctx.save();
+    ctx.translate(x, a.y + m);
+    ctx.scale(w / BOX[i][2], (a.h - 2 * m) / (BOTTOM - TOP));  // shared baseline, as in the lockup
+    ctx.translate(-BOX[i][0], -TOP);
+    ctx.fillStyle = INK;
+    ctx.fill(paths[i], 'evenodd');
+    ctx.restore();
+    x += w + g;
   });
 }

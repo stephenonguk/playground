@@ -167,7 +167,7 @@
     <a class="tile ramptype" href="ramp-type/">
       <div class="art">
         <div class="arcade-scale">
-          <iframe src="ramp-type/?preview" title="Ramp Type preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
+          <iframe src="ramp-type/?preview=2" title="Ramp Type preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
         </div>
       </div>
       <div class="info">
@@ -201,14 +201,6 @@
     tile.addEventListener('pointerleave', stop);
     tile.addEventListener('focus', play);
     tile.addEventListener('blur', stop);
-
-    // Ramp Type bends into its quarter pipe while the tile is hovered or focused.
-    const type = document.querySelector('.tile.ramptype');
-    const bend = (on) => type.querySelector('iframe').contentWindow.bendRamp?.(on && !calm.matches);
-    type.addEventListener('pointerenter', () => bend(true));
-    type.addEventListener('pointerleave', () => bend(false));
-    type.addEventListener('focus', () => bend(true));
-    type.addEventListener('blur', () => bend(false));
   </script>
 </body>
 </html>
