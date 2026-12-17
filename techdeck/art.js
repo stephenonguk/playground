@@ -85,7 +85,7 @@ const DECK_BLACK = [17, 16, 15];
 const PEEP_SIZE = 0.92;                              // the peep image across the deck, as a share of its width
 
 // the board's texture, all black: done once, every peep deck starts from it
-function makeBlackDeck(base) {
+function makeBlackDeck(base, colour = DECK_BLACK) {
   const c = scratch(base.width, base.height), x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(base.canvas, 0, 0);
   const px = x.getImageData(0, 0, c.width, c.height), d = px.data, W = c.width, G = GRAPHIC;
@@ -93,7 +93,7 @@ function makeBlackDeck(base) {
     const r = d[k], g = d[k + 1], b = d[k + 2], i = k / 4, X = i % W, Y = (i - X) / W;
     const yellow = g > 24 && g > r * 0.93 && b < 0.55 * g;                                          // (and yellow fading to black)
     const wordmark = r + g + b < 120 && X >= G.x && X < G.x + G.w && Y >= G.y && Y < G.y + G.h;     // the black Ramp wordmark
-    if (yellow || wordmark) { d[k] = DECK_BLACK[0]; d[k + 1] = DECK_BLACK[1]; d[k + 2] = DECK_BLACK[2]; }
+    if (yellow || wordmark) { d[k] = colour[0]; d[k + 1] = colour[1]; d[k + 2] = colour[2]; }
   }
   x.putImageData(px, 0, 0);
   return c;
@@ -196,7 +196,7 @@ function wearGrip(c, o) {
 
 // scuffed underside: the more worn the deck, the more it is scratched up, chipped at the edges and ground on the middle
 // (where it hits ledges), with bare wood showing through the chips. Drawn after the peep, over the top of it
-function wearBottom(c, o) {
+function wearBottom(c, o, flat = null) {
   const x = c.getContext('2d'), G = GRAPHIC, k = c.width / 1024, W = G.w, H = G.h;
   const rr = (a, b) => a + Math.random() * (b - a), lv = Math.max(0, o.scuff - 0.3);   // quiver-new decks stay clean
   if (lv <= 0) return;
@@ -206,7 +206,7 @@ function wearBottom(c, o) {
   // fine scratches, every direction, mostly along the deck
   for (let n = 0; n < lv * 70; n++) {
     const sx = rr(0, W), sy = rr(0, H), len = rr(10, 70), a = Math.PI / 2 + rr(-0.5, 0.5);
-    x.strokeStyle = `rgba(${200 + Math.random() * 40 | 0},${195 + Math.random() * 40 | 0},${185 + Math.random() * 40 | 0},${0.12 + Math.random() * 0.3})`;
+    x.strokeStyle = flat ? `rgba(40,40,40,${0.1 + Math.random() * 0.25})` : `rgba(${200 + Math.random() * 40 | 0},${195 + Math.random() * 40 | 0},${185 + Math.random() * 40 | 0},${0.12 + Math.random() * 0.3})`;
     x.lineWidth = rr(0.5, 1.6);
     x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + Math.cos(a) * len, sy + Math.sin(a) * len); x.stroke();
   }
@@ -214,7 +214,7 @@ function wearBottom(c, o) {
   for (let n = 0; n < lv * 18; n++) {
     const cx = rr(W * 0.25, W * 0.75), cy = H / 2 + (Math.random() + Math.random() - 1) * H * 0.4;
     for (let i = 0; i < 60; i++) {
-      x.fillStyle = `rgba(${150 + Math.random() * 60 | 0},${148 + Math.random() * 55 | 0},${140 + Math.random() * 50 | 0},${0.08 + Math.random() * 0.25})`;
+      x.fillStyle = flat ? `rgba(60,60,55,${0.06 + Math.random() * 0.2})` : `rgba(${150 + Math.random() * 60 | 0},${148 + Math.random() * 55 | 0},${140 + Math.random() * 50 | 0},${0.08 + Math.random() * 0.25})`;
       x.fillRect(cx + (Math.random() - 0.5) * 30, cy + (Math.random() - 0.5) * 8, 1 + Math.random() * 3, 1 + Math.random() * 2);
     }
   }
@@ -231,7 +231,7 @@ function wearBottom(c, o) {
 // a peep on the black deck. size: the texture's width in px (the quiver's decks are small, so they make do with half).
 // turn: which way up the peep goes. The floor deck's lies the same way round as the Ramp wordmark it replaces, reading
 // across the deck; the quiver's decks stand on end, so theirs reads along it
-function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear = null) {
+function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear = null, flat = null) {
   const k = size / black.width, c = scratch(size, Math.round(black.height * k)), x = c.getContext('2d'), G = GRAPHIC;
   x.imageSmoothingQuality = 'high';
   x.drawImage(black, 0, 0, c.width, c.height);
@@ -240,12 +240,12 @@ function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear
   x.beginPath();
   x.rect(G.x * k, G.y * k, G.w * k, G.h * k);
   x.clip();
-  x.globalCompositeOperation = 'lighten';
   x.translate((G.x + G.w / 2) * k, (G.y + G.h / 2) * k);
   x.rotate(turn);
-  x.drawImage(peep.canvas, -s / 2, -s / 2, s, s);
+  if (flat) x.drawImage(cutPeep(peep, Math.round(s)).c, -s / 2, -s / 2, s, s);   // coloured deck: the peep cut out of its black square, outline kept
+  else { x.globalCompositeOperation = 'lighten'; x.drawImage(peep.canvas, -s / 2, -s / 2, s, s); }
   x.restore();
-  if (wear) wearBottom(c, wear);
+  if (wear) wearBottom(c, wear, flat);
   return fromCanvas(c);
 }
 
