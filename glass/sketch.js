@@ -139,6 +139,21 @@ function inflate(map) {
   for (let n = 0; n < h.length; n++) map[n * 2 + 1] = h[n] / top_;
 }
 
+// the slow part, the shape map, is made on a background thread so nothing stutters. An icon that is needed
+// before its map is back makes its own
+const SEGMENTS = new Map();
+function need(look) {
+  if (!look.field) look.field = shapeMap(SEGMENTS.get(look.name));
+  return look;
+}
+function bakeRest() {
+  const code = `const GRID = ${GRID}, FIELD = ${FIELD}; ${inflate} ${shapeMap}
+    onmessage = (e) => { const map = shapeMap(e.data[1]); postMessage([e.data[0], map], [map.buffer]); };`;
+  const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  worker.onmessage = (e) => { const look = looks.find((l) => l.name === e.data[0]); look.field = look.field || e.data[1]; };
+  for (const l of looks) if (!l.field) worker.postMessage([l.name, SEGMENTS.get(l.name)]);
+}
+
 function build(o) {
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', o.path);
@@ -156,8 +171,9 @@ function build(o) {
   const a = rad(o.fade), reach = Math.max(...pts.map(([x, y]) => Math.abs(x * Math.cos(a) + y * Math.sin(a))));
   const l = rad(o.lean), ups = pts.map(([x, y]) => -x * Math.sin(l) + y * Math.cos(l));
   const lowest = Math.min(...ups), middle = (lowest + Math.max(...ups)) / 2;
+  SEGMENTS.set(o.name, segments);
   return {
-    field: shapeMap(segments),
+    name: o.name, field: null,
     glass: stops(o.glass), shadow: stops(o.shadow), deep: rgb(o.deep), lamp: rgb(o.lamp), wash: rgb(o.wash),
     rim: o.rim ? o.rim.flatMap(rgb) : null,
     rimOwn: o.rim ? 1 : 0,
@@ -191,7 +207,8 @@ function between(a, b, c, s) {
   const out = {};
   for (const k of Object.keys(b)) {
     const u = k === 'field' ? s : c, p = a[k], q = b[k];
-    if (u <= 0) out[k] = p;
+    if (k === 'name') out[k] = q;
+    else if (u <= 0) out[k] = p;
     else if (u >= 1) out[k] = q;
     else if (typeof q === 'number') out[k] = p + (q - p) * u;
     else {
@@ -215,8 +232,9 @@ let cursor_ = null, landed = false;          // where the cursor is (null when i
 
 function startSpin() {
   const next = (current + 1) % looks.length;
-  if (calm.matches) { current = next; now = looks[current]; dirty = true; redraw(); return; }
+  if (calm.matches) { current = next; now = need(looks[current]); dirty = true; redraw(); return; }
   const a0 = spin ? spinAngle(spin.t, spin.a0) - 360 : 0;
+  need(looks[next]);
   spin = { from: now, a0, t: 0 };
   current = next;
   wake();
@@ -405,7 +423,8 @@ function setup() {
   for (const l of looks) l.height = looks[0].height + looks[0].middle - l.middle;
   for (const l of looks) if (!l.rim) l.rim = (looks.find((x) => x.rim) || { rim: new Array(48).fill(0) }).rim;
   current = Math.max(0, OBJECTS.findIndex((o) => o.name === params.get('icon')));
-  now = looks[current];
+  now = need(looks[current]);
+  bakeRest();
 
   fieldTexture = gl.createTexture();
   gl.activeTexture(gl.TEXTURE7);
@@ -505,7 +524,7 @@ function windowResized() {
 // hold the spin at one moment, in seconds: seek(0.2). seek() lets go
 function seek(t) {
   if (t === undefined) { frozen = null; spin = null; now = looks[current]; } else {
-    if (!spin) { spin = { from: looks[current], a0: 0, t }; current = (current + 1) % looks.length; }
+    if (!spin) { spin = { from: need(looks[current]), a0: 0, t }; current = (current + 1) % looks.length; need(looks[current]); }
     frozen = t;
   }
   redraw();
