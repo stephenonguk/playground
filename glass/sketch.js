@@ -18,6 +18,15 @@ const LAMP_DEPTH = 11;         // how far behind the glass it is
 const TILT = [9, 6];           // degrees it leans toward the cursor, across and up
 const DRAG = 0.35;             // degrees per pixel when you drag it
 const SPRING = { hz: 1.7, damping: 0.72 };
+// a little bounce as the cursor lands on the icon: how high the first hop goes, as a percent of the icon's
+// height, how many bounces a second, and how fast they die away (try ?bob=10)
+const BOB = { height: 6, hz: 2.1, damping: 0.26 };
+// the light is a narrow beam until the cursor is on the icon, then it opens up and fills the room
+const BEAM = {
+  rest: 3.0,           // radius of the resting beam; the icon is about 2.2 (try ?beam=2.5)
+  open: 11,            // radius as it finishes opening
+  spill: 0.2,          // how much light still reaches outside the resting beam (try ?spill=0.4)
+};
 
 // ---- look
 let SCALE = 0.5;               // icon size: 1 fills the frame like the Blender hero (try ?scale=0.7)
@@ -35,12 +44,16 @@ const params = new URLSearchParams(location.search);
 if (+params.get('spin')) SPIN.seconds = +params.get('spin');
 if (params.has('over')) SPIN.overshoot = +params.get('over');
 if (+params.get('scale')) SCALE = +params.get('scale');
+if (params.has('bob')) BOB.height = +params.get('bob');
+if (+params.get('beam')) BEAM.rest = +params.get('beam');
+if (params.has('spill')) BEAM.spill = +params.get('spill');
 if (params.has('round')) ROUND = +params.get('round');
 if (params.has('heat')) HEAT = +params.get('heat');
 if (params.has('colour')) COLOUR = +params.get('colour');
 const PREVIEW = params.has('preview');   // ?preview: the front-page tile, which plays itself
 if (PREVIEW && !params.has('scale')) SCALE = 0.85;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const SHUT = PREVIEW || matchMedia('(hover: none)').matches ? 1 : 0;   // nothing to hover with, so leave the light open
 const rad = (d) => d * Math.PI / 180;
 
 // ---- eases
@@ -141,14 +154,15 @@ function build(o) {
     if (d > 1e-6 && d < step * s * 1.5) segments.push([ax, ay, bx, by]);  // skip jumps between sub-paths
   }
   const a = rad(o.fade), reach = Math.max(...pts.map(([x, y]) => Math.abs(x * Math.cos(a) + y * Math.sin(a))));
-  const l = rad(o.lean), lowest = Math.min(...pts.map(([x, y]) => -x * Math.sin(l) + y * Math.cos(l)));
+  const l = rad(o.lean), ups = pts.map(([x, y]) => -x * Math.sin(l) + y * Math.cos(l));
+  const lowest = Math.min(...ups), middle = (lowest + Math.max(...ups)) / 2;
   return {
     field: shapeMap(segments),
     glass: stops(o.glass), shadow: stops(o.shadow), deep: rgb(o.deep), lamp: rgb(o.lamp), wash: rgb(o.wash),
     rim: o.rim ? o.rim.flatMap(rgb) : null,
     rimOwn: o.rim ? 1 : 0,
     fleck: rgb(o.fleck), flecks: o.flecks, frost: o.frost, dense: o.dense,
-    lean: o.lean, turn: o.turn, fade: o.fade, reach, height: (HOVER - lowest) * SCALE,
+    lean: o.lean, turn: o.turn, fade: o.fade, reach, middle: middle * SCALE, height: (HOVER - lowest) * SCALE,
   };
 }
 
@@ -193,10 +207,11 @@ function between(a, b, c, s) {
 let looks = [], current = 0, now, program, fieldTexture, uploaded, dirty = true;
 let spin = null, queued = false;             // spin: { from, a0, t }
 let frozen = null;                           // seek() pins the spin at one moment, for checking frames
-const body = { lampX: LAMP_REST[0], lampZ: LAMP_REST[1], turn: 0, tip: 0 };
-const speed = { lampX: 0, lampZ: 0, turn: 0, tip: 0 };
-const goal = { lampX: LAMP_REST[0], lampZ: LAMP_REST[1], turn: 0, tip: 0 };
+const body = { lampX: LAMP_REST[0], lampZ: LAMP_REST[1], turn: 0, tip: 0, open: SHUT, lift: 0 };
+const speed = { lampX: 0, lampZ: 0, turn: 0, tip: 0, open: 0, lift: 0 };
+const goal = { lampX: LAMP_REST[0], lampZ: LAMP_REST[1], turn: 0, tip: 0, open: SHUT, lift: 0 };
 let view, canvasEl, press = null, last = 0;
+let cursor_ = null, landed = false;          // where the cursor is (null when it has left), and whether it is on the icon
 
 function startSpin() {
   const next = (current + 1) % looks.length;
@@ -228,17 +243,17 @@ function stepSpin(dt) {
   const [s0, s1] = SPIN.swap, done = (a, b) => Math.max(0, Math.min(1, (angle - a) / (b - a)));
   const swap = done(s0, s1);
   now = between(spin.from, looks[current], done(spin.a0, 360), swap * swap * (3 - 2 * swap));
-  if (spin.t >= SPIN.seconds) { spin = null; now = looks[current]; return 0; }
+  if (spin.t >= SPIN.seconds) { spin = null; now = looks[current]; lightUp(); return 0; }
   return angle;
 }
 
 function stepSprings(dt) {
-  const w = 2 * Math.PI * SPRING.hz;
   let moving = false;
   for (let left = dt; left > 1e-6; left -= 1 / 240) {
     const h = Math.min(left, 1 / 240);
     for (const k in body) {
-      speed[k] += (w * w * (goal[k] - body[k]) - 2 * SPRING.damping * w * speed[k]) * h;
+      const { hz, damping } = k === 'lift' ? BOB : SPRING, w = 2 * Math.PI * hz;
+      speed[k] += (w * w * (goal[k] - body[k]) - 2 * damping * w * speed[k]) * h;
       body[k] += speed[k] * h;
     }
   }
@@ -287,7 +302,24 @@ function overIcon(px, py) {
 }
 
 // ---- pointer
+// the light opens while the icon is hovered, held, spinning under the cursor, or focused from the keyboard
+function lightUp() {
+  const held = press && press.on, keyed = canvasEl.matches(':focus-visible');
+  const over = cursor_ && (overIcon(...cursor_) || (spin && goal.open === 1));
+  goal.open = held || keyed || over ? 1 : SHUT;
+  if (over && !landed && !held && !spin && !calm.matches) hop();
+  landed = !!over;
+}
+
+// push it upward just hard enough for the first hop to reach BOB.height; the spring does the rest
+function hop() {
+  const d = BOB.damping, root = Math.sqrt(1 - d * d), reach = Math.exp(-d / root * Math.acos(d));
+  speed.lift = (2 * Math.PI * BOB.hz * BOB.height / 100 * 8.4 * SCALE) / reach;
+}
+
 function aimAt(px, py) {
+  cursor_ = [px, py];
+  lightUp();
   const d = rayAt(px, py), t = (LAMP_DEPTH - view.eye[1]) / d[1];
   goal.lampX = Math.max(-17, Math.min(17, view.eye[0] + d[0] * t));
   goal.lampZ = Math.max(3, Math.min(15, view.eye[2] + d[2] * t));
@@ -299,6 +331,8 @@ function aimAt(px, py) {
 }
 
 function release() {
+  cursor_ = null;
+  lightUp();
   goal.lampX = LAMP_REST[0];
   goal.lampZ = LAMP_REST[1];
   goal.turn = goal.tip = 0;
@@ -336,6 +370,7 @@ function listen() {
   canvasEl.addEventListener('pointerup', up);
   canvasEl.addEventListener('pointercancel', up);
   canvasEl.addEventListener('pointerleave', () => { if (!press) release(); });
+  for (const e of ['focus', 'blur']) canvasEl.addEventListener(e, () => { lightUp(); wake(); });
   canvasEl.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); clickIcon(); }
   });
@@ -366,6 +401,8 @@ function setup() {
     return;
   }
   looks = OBJECTS.map(build);
+  // the first icon hovers just off the floor; the rest line their centres up with it
+  for (const l of looks) l.height = looks[0].height + looks[0].middle - l.middle;
   for (const l of looks) if (!l.rim) l.rim = (looks.find((x) => x.rim) || { rim: new Array(48).fill(0) }).rim;
   current = Math.max(0, OBJECTS.findIndex((o) => o.name === params.get('icon')));
   now = looks[current];
@@ -434,7 +471,7 @@ function render(angle) {
   set('uCamRot', [...view.right, ...view.up, ...view.back]);
   set('uField', FIELD);
   set('uTurn', axes(angle));
-  set('uAt', [0, 0, l.height]);
+  set('uAt', [0, 0, l.height + body.lift]);
   set('uScale', SCALE);
   set('uHeat', HEAT);
   set('uColour', COLOUR);
@@ -445,6 +482,7 @@ function render(angle) {
   set('uFade', [Math.cos(a), Math.sin(a), l.reach]);
   set('uLamp', [body.lampX, LAMP_DEPTH, body.lampZ]);
   set('uLampTint', l.lamp);
+  set('uBeam', [BEAM.rest * (BEAM.open / BEAM.rest) ** body.open, BEAM.spill + (1 - BEAM.spill) * body.open, l.height * 1.2]);
   set('uWashTint', l.wash);
   set('uGlass', l.glass);
   set('uShadow', l.shadow);

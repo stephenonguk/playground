@@ -27,6 +27,7 @@ uniform float uSheen;       // how domed they look to the reflections on top
 uniform vec3 uFade;         // which way the colour runs (x, z), and half its length
 uniform vec3 uLamp;         // the light behind the glass
 uniform vec3 uLampTint;
+uniform vec3 uBeam;         // how wide the light's beam is, how much spills outside it, and its height on the wall
 uniform vec3 uWashTint;
 uniform vec3 uGlass[16];    // bottom to top, linear
 uniform vec3 uShadow[16];
@@ -121,6 +122,19 @@ vec3 through(vec3 P, vec3 lamp, float radius, int taps) {
   return sum / float(taps);
 }
 
+// the lamp's beam. On the floor it is a soft shaft from the lamp, through the icon, to where the shadow lands;
+// on the wall it is a soft round halo right behind the icon, drifting a little with the lamp
+float beam(vec3 P, vec3 axis) {
+  vec3 q = P - uLamp;
+  float shaft = length(q - axis * dot(q, axis));
+  vec2 eye = uAt.xy - uCam.xy;
+  float middle = mix(uAt.x + eye.x / eye.y * 15.0, uLamp.x, 0.12);
+  float halo = length(P.xz - vec2(middle, uBeam.z)) * 0.74;
+  vec2 lit = smoothstep(uBeam.x * 2.1, uBeam.x * 0.2, vec2(shaft, halo));
+  float wall = smoothstep(1.0, 12.0, P.y);
+  return mix(uBeam.y, 1.0, 1.0 - (1.0 - lit.x * (1.0 - wall)) * (1.0 - lit.y * wall));
+}
+
 // ---- light on the white sweep
 vec3 matte(vec3 P, vec3 N, int taps) {
   vec3 l = uLamp - P;
@@ -128,10 +142,12 @@ vec3 matte(vec3 P, vec3 N, int taps) {
   // the spot that makes the pool on the floor is aimed past the glass, along its shadow
   vec3 aim = vec3(uLamp.xy + (uAt.xy - uLamp.xy) * 1.87, 0.0);
   const float edge = 0.857167;                    // cos 31 degrees
-  float spot = smoothstep(0.0, 1.0, (dot(-l / r, normalize(aim - uLamp)) - edge) / ((1.0 - edge) * 0.9));
+  vec3 axis = normalize(aim - uLamp);
+  float shaft = beam(P, axis);
+  float spot = smoothstep(0.0, 1.0, (dot(-l / r, axis) - edge) / ((1.0 - edge) * 0.9));
   // right next to a light its falloff levels out, so the wall glows instead of burning; far away nothing changes
   float calm = (1.0 - uHeat) * 46.0;
-  vec3 lit = uLampTint * (LAMP_I + POOL_I * spot * 0.9) * max(dot(l, N), 0.0) / ((r2 + calm) * r);
+  vec3 lit = uLampTint * (LAMP_I + POOL_I * spot * 0.9) * max(dot(l, N), 0.0) / ((r2 + calm) * r) * shaft;
   if (taps > 0) lit *= through(P, uLamp, LAMP_R, taps);
 
   vec3 w = WASH_AT - P;
@@ -142,7 +158,7 @@ vec3 matte(vec3 P, vec3 N, int taps) {
   // bounce light, fitted to the Blender set
   vec3 c = P - vec3(uLamp.x + 2.0, 8.0, 1.0);
   vec3 bounce = vec3(0.075) + 0.10 * uLampTint + 0.035 * uWashTint
-    + uLampTint * 0.26 * exp(-dot(c * c, vec3(0.011, 0.03, 0.03)));
+    + uLampTint * 0.26 * shaft * exp(-dot(c * c, vec3(0.011, 0.03, 0.03)));
   return (lit + washed) * MATTE + bounce;
 }
 
