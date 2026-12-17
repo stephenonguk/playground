@@ -194,10 +194,44 @@ function wearGrip(c, o) {
   x.restore();
 }
 
+// scuffed underside: the more worn the deck, the more it is scratched up, chipped at the edges and ground on the middle
+// (where it hits ledges), with bare wood showing through the chips. Drawn after the peep, over the top of it
+function wearBottom(c, o) {
+  const x = c.getContext('2d'), G = GRAPHIC, k = c.width / 1024, W = G.w, H = G.h;
+  const rr = (a, b) => a + Math.random() * (b - a), lv = Math.max(0, o.scuff - 0.3);   // quiver-new decks stay clean
+  if (lv <= 0) return;
+  x.save();
+  x.beginPath(); x.rect(G.x * k, G.y * k, G.w * k, G.h * k); x.clip();
+  x.translate(G.x * k, G.y * k); x.scale(k, k);
+  // fine scratches, every direction, mostly along the deck
+  for (let n = 0; n < lv * 70; n++) {
+    const sx = rr(0, W), sy = rr(0, H), len = rr(10, 70), a = Math.PI / 2 + rr(-0.5, 0.5);
+    x.strokeStyle = `rgba(${200 + Math.random() * 40 | 0},${195 + Math.random() * 40 | 0},${185 + Math.random() * 40 | 0},${0.12 + Math.random() * 0.3})`;
+    x.lineWidth = rr(0.5, 1.6);
+    x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + Math.cos(a) * len, sy + Math.sin(a) * len); x.stroke();
+  }
+  // grind scuffs in the middle: rough grey smears
+  for (let n = 0; n < lv * 18; n++) {
+    const cx = rr(W * 0.25, W * 0.75), cy = H / 2 + (Math.random() + Math.random() - 1) * H * 0.4;
+    for (let i = 0; i < 60; i++) {
+      x.fillStyle = `rgba(${150 + Math.random() * 60 | 0},${148 + Math.random() * 55 | 0},${140 + Math.random() * 50 | 0},${0.08 + Math.random() * 0.25})`;
+      x.fillRect(cx + (Math.random() - 0.5) * 30, cy + (Math.random() - 0.5) * 8, 1 + Math.random() * 3, 1 + Math.random() * 2);
+    }
+  }
+  // chipped edges and tail, bare wood coming through
+  for (let i = 0; i < (o.edge + o.ends) * lv * 260; i++) {
+    const side = Math.random(), py = Math.random() < 0.35 ? (Math.random() < 0.5 ? Math.pow(Math.random(), 2) * 70 : H - Math.pow(Math.random(), 2) * 70) : Math.random() * H;
+    const d = Math.pow(Math.random(), 2.4) * 16, px = side < 0.5 ? d : W - d;
+    x.fillStyle = `rgba(${190 + Math.random() * 40 | 0},${160 + Math.random() * 35 | 0},${115 + Math.random() * 30 | 0},${0.3 + Math.random() * 0.55})`;
+    x.fillRect(px, py, 1 + Math.random() * 3, 1 + Math.random() * 3);
+  }
+  x.restore();
+}
+
 // a peep on the black deck. size: the texture's width in px (the quiver's decks are small, so they make do with half).
 // turn: which way up the peep goes. The floor deck's lies the same way round as the Ramp wordmark it replaces, reading
 // across the deck; the quiver's decks stand on end, so theirs reads along it
-function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2) {
+function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear = null) {
   const k = size / black.width, c = scratch(size, Math.round(black.height * k)), x = c.getContext('2d'), G = GRAPHIC;
   x.imageSmoothingQuality = 'high';
   x.drawImage(black, 0, 0, c.width, c.height);
@@ -211,6 +245,7 @@ function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2) {
   x.rotate(turn);
   x.drawImage(peep.canvas, -s / 2, -s / 2, s, s);
   x.restore();
+  if (wear) wearBottom(c, wear);
   return fromCanvas(c);
 }
 

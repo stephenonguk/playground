@@ -420,8 +420,8 @@ function setup() {
       const black = cloneCanvas(black0);        // each deck gets its own neon wheels, black bearings and wear
       paintWheels(black, boardModel, dk.wheel);
       wearGrip(black, dk.wear);
-      dk.tex = dk.img ? makePeepDeck(black, dk.img) : boardTex;
-      if (RACK_ON) dk.rackTex = dk.img ? makePeepDeck(black, dk.img, 512, RACK_TURN) : boardTex;   // stood on end, for the quiver
+      dk.tex = dk.img ? makePeepDeck(black, dk.img, black.width, -Math.PI / 2, dk.wear) : boardTex;
+      if (RACK_ON) dk.rackTex = dk.img ? makePeepDeck(black, dk.img, 512, RACK_TURN, dk.wear) : boardTex;   // stood on end, for the quiver
     });
   }
   floorShader = createShader(FLOOR_VERT, FLOOR_FRAG);
