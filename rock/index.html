@@ -9,8 +9,9 @@
   <link rel="stylesheet" href="../lib/solar.css">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #F9F8F5; }
-    canvas { display: block; touch-action: none; cursor: grab; }
-    canvas:active { cursor: grabbing; }
+    * { box-sizing: border-box; }
+    body > canvas { display: block; touch-action: none; cursor: grab; }
+    body > canvas:active { cursor: grabbing; }
     #load {
       position: fixed; inset: 0; display: grid; place-items: center;
       font: 600 14px/1 system-ui, sans-serif; color: #9a9a98; pointer-events: none;
@@ -36,11 +37,38 @@
     }
     .caption h1 { margin: 6px 0 0; font-weight: 400; font-size: clamp(28px, 4vw, 48px); line-height: 1; letter-spacing: -0.03em; }
     .caption p { margin: 10px 0 0; color: var(--hushed); font-size: 16px; line-height: 20px; letter-spacing: -0.16px; }
+    /* The toolkit: three tools lying loose on the floor. No boxes; the one in
+       use is picked up off it, and its shadow drops away underneath. */
+    .kit { right: 28px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 400px; height: 190px; pointer-events: none; }
+    .kit button {
+      position: absolute; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto;
+      -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    }
+    .kit canvas {
+      position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; rotate: var(--lie);
+      transition: rotate 0.3s var(--out), translate 0.3s var(--out), scale 0.3s var(--out), opacity 0.3s var(--out);
+    }
+    /* Its shadow: a blurred copy made once at the start, so nothing is blurred live. */
+    .kit .shade { translate: 0 5px; opacity: 0.5; }
+    .kit [data-tool="chisel"] { left: 0; bottom: -4px; width: 124px; height: 124px; --lie: -24deg; --up: 0deg; }
+    .kit [data-tool="hammer"] { left: 108px; bottom: 2px; width: 172px; height: 172px; --lie: 34deg; --up: 8deg; }
+    .kit [data-tool="tnt"] { right: 0; bottom: -2px; width: 132px; height: 132px; --lie: 13deg; --up: 0deg; }
+    .kit button:hover .tool { translate: 0 -5px; }
+    .kit button:hover .shade { translate: 0 7px; }
+    .kit button[aria-pressed="true"] canvas { rotate: var(--up); scale: 1.14; }
+    .kit button[aria-pressed="true"] .tool { translate: 0 -20px; }
+    .kit button[aria-pressed="true"] .shade { translate: 0 6px; opacity: 0.3; }
+    .kit button:focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
+    @media (min-width: 721px) { .caption { max-width: calc(100% - 48px - 430px); } }
     .embedded .chrome { display: none; }
     @media (max-width: 720px) {
       .back { top: 16px; left: 16px; }
       .full { top: 16px; right: 16px; width: 44px; height: 44px; }
-      .caption { left: 16px; bottom: 16px; }
+      .kit { left: 50%; right: auto; margin-left: -172px; width: 344px; height: 140px; bottom: calc(14px + env(safe-area-inset-bottom)); }
+      .kit [data-tool="chisel"] { width: 108px; height: 108px; }
+      .kit [data-tool="hammer"] { left: 94px; width: 142px; height: 142px; }
+      .kit [data-tool="tnt"] { width: 112px; height: 112px; }
+      .caption { left: 16px; bottom: calc(172px + env(safe-area-inset-bottom)); }
       .caption p { font-size: 14px; }
     }
   </style>
@@ -70,7 +98,12 @@
   <div class="chrome caption">
     <span class="mono">03</span>
     <h1>Ramp Rock</h1>
-    <p>Click to chip away at it. 15 hits brings it down. Drag to turn it.</p>
+    <p id="hint">Click to smash it. 15 hits brings it down. Drag to turn it.</p>
+  </div>
+  <div class="chrome kit" role="group" aria-label="Tools">
+    <button data-tool="chisel" aria-pressed="false" aria-label="Chisel" title="Chisel (1)"><canvas class="shade" aria-hidden="true"></canvas><canvas class="tool" aria-hidden="true"></canvas></button>
+    <button data-tool="hammer" aria-pressed="true" aria-label="Hammer" title="Hammer (2)"><canvas class="shade" aria-hidden="true"></canvas><canvas class="tool" aria-hidden="true"></canvas></button>
+    <button data-tool="tnt" aria-pressed="false" aria-label="TNT" title="TNT (3)"><canvas class="shade" aria-hidden="true"></canvas><canvas class="tool" aria-hidden="true"></canvas></button>
   </div>
   <script>
     const toggleFull = () => document.fullscreenElement
@@ -79,6 +112,6 @@
     document.getElementById('full').addEventListener('click', toggleFull);
     addEventListener('keydown', (e) => { if (e.key === 'f') toggleFull(); });
   </script>
-  <script type="module" src="sketch.js"></script>
+  <script type="module" src="sketch.js?v=4"></script>
 </body>
 </html>
