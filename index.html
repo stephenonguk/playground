@@ -80,10 +80,6 @@
       pointer-events: none;
     }
 
-    /* Motion Guidelines: a poster frame that plays on hover. */
-    .motion .art { background: var(--surface-black); }
-    .motion video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-
     /* Retake Local: a play mark on Surface Black, a mono label underneath. */
     .retake .art { background: var(--surface-black); color: var(--white); display: grid; place-items: center; }
     .retake .play { width: 30%; height: auto; display: block; transition: transform 0.5s var(--out); }
@@ -120,11 +116,6 @@
       </div>
     </a>
 
-    <a class="tile motion" href="motion-slider/" aria-label="Motion Guidelines">
-      <div class="art">
-        <video src="motion-slider/videos/00b_user-story.mp4" poster="motion-slider/videos/00b_user-story.jpg" muted loop playsinline preload="none" aria-hidden="true"></video>
-      </div>
-    </a>
     <a class="tile rock" href="rock/" aria-label="Ramp Rock">
       <div class="art">
         <div class="arcade-scale">
@@ -156,24 +147,12 @@
 
 
   <script>
-    const calm = matchMedia('(prefers-reduced-motion: reduce)');
-
     // ---------- tiles ----------
     // Fill each square tile with the live preview (drawn at 1280 x 800), centred and cropped.
     document.querySelectorAll('.arcade .art, .rock .art, .techdeck .art, .glass .art').forEach((art) => {
       const frame = art.querySelector('iframe');
       new ResizeObserver(([e]) => frame.style.setProperty('--s', Math.max(e.contentRect.width / 1280, e.contentRect.height / 800))).observe(art);
     });
-
-    // Play the motion reel while hovered or focused.
-    const tile = document.querySelector('.tile.motion');
-    const video = tile.querySelector('video');
-    const play = () => { if (!calm.matches) video.play().catch(() => {}); };
-    const stop = () => video.pause();
-    tile.addEventListener('pointerenter', play);
-    tile.addEventListener('pointerleave', stop);
-    tile.addEventListener('focus', play);
-    tile.addEventListener('blur', stop);
   </script>
 </body>
 </html>
