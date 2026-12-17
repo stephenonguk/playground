@@ -24,14 +24,18 @@ let SCALE = 0.5;               // icon size: 1 fills the frame like the Blender 
 let HEAT = 0.4;                // how hot the lights are: 1 is hottest, 0 is softest (try ?heat=0.7)
 let COLOUR = 1.4;              // how rich the colours are: 1 is as lit (try ?colour=1.6)
 
-const HOVER = 0.6, THICK = 0.95, BEVEL = 0.40;   // the bevel is nearly a full half-round
-const PUFF = 0.34;             // how domed the faces are: more bends the light more
+let ROUND = 15;                // how rounded it is, in percent: 0 is a hard edge, 100 is a full pebble (try ?round=30)
+
+const HOVER = 0.6, THICK = 0.95;
+const BEVEL = 0.40, PUFF = 0.34;   // edge radius and how domed the faces are, both at 100 percent
+const SHEEN = 0.20;                // the reflections on top always curve at least this much
 const GRID = 256, FIELD = 5.8;
 
 const params = new URLSearchParams(location.search);
 if (+params.get('spin')) SPIN.seconds = +params.get('spin');
 if (params.has('over')) SPIN.overshoot = +params.get('over');
 if (+params.get('scale')) SCALE = +params.get('scale');
+if (params.has('round')) ROUND = +params.get('round');
 if (params.has('heat')) HEAT = +params.get('heat');
 if (params.has('colour')) COLOUR = +params.get('colour');
 const PREVIEW = params.has('preview');   // ?preview: the front-page tile, which plays itself
@@ -435,8 +439,9 @@ function render(angle) {
   set('uHeat', HEAT);
   set('uColour', COLOUR);
   set('uHalf', THICK / 2);
-  set('uBevel', BEVEL);
-  set('uPuff', PUFF);
+  set('uBevel', Math.max(0.02, BEVEL * ROUND / 100));
+  set('uPuff', PUFF * ROUND / 100);
+  set('uSheen', SHEEN);
   set('uFade', [Math.cos(a), Math.sin(a), l.reach]);
   set('uLamp', [body.lampX, LAMP_DEPTH, body.lampZ]);
   set('uLampTint', l.lamp);

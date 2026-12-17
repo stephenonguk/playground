@@ -23,6 +23,7 @@ uniform float uHeat;        // 1 = lights as hot as the Blender hero, 0 = softes
 uniform float uHalf;        // half the glass thickness
 uniform float uBevel;
 uniform float uPuff;        // how domed the faces are
+uniform float uSheen;       // how domed they look to the reflections on top
 uniform vec3 uFade;         // which way the colour runs (x, z), and half its length
 uniform vec3 uLamp;         // the light behind the glass
 uniform vec3 uLampTint;
@@ -278,19 +279,22 @@ const float IOR = 1.58;
 
 // walk from inside the glass to where the ray leaves it
 float leave(vec3 q, vec3 d, int most) {
-  float t = 0.0;
+  float t = 0.0, was = 0.0;
   for (int i = 0; i < most; i++) {
     float s = -glassAt(q + d * t);
-    if (s < 0.003 && t > 0.03) break;
-    t += max(s * 0.96, 0.012);
+    if (s < 0.003 && s < was) break;            // only when heading out, not while skimming the way in
+    was = s;
+    t += max(s * 0.96, 0.010);
   }
+  // land exactly on the surface: a tight edge turns small misses into speckle
+  for (int i = 0; i < 2; i++) t -= glassAt(q + d * t);
   return t;
 }
 
 vec3 glass(vec3 p, vec3 view, float px) {       // p and view in object space
   vec3 n = normalAt(p), V = uTurn * -view, P = uTurn * p * uScale + uAt;
   float face = smoothstep(0.80, 0.97, abs(n.y));
-  vec2 ripple = rippleSlope(p.xz) * face, frost = frostSlope(p.xz, px) * face;
+  vec2 ripple = rippleSlope(p.xz) * face, frost = frostSlope(p.xz, px) * face * smoothstep(0.35, 1.3, -shape(p.xz));   // clear round the edge, where it would only speckle
 
   // in: bend, then cross the glass
   vec3 bent = normalize(n - vec3(ripple.x + frost.x, 0.0, ripple.y + frost.y));
@@ -342,7 +346,11 @@ vec3 glass(vec3 p, vec3 view, float px) {       // p and view in object space
   }
 
   // a polished surface on top, smooth even where the glass below is frosted
-  vec3 coat = uTurn * normalize(n - vec3(ripple.x, 0.0, ripple.y) * 0.05);
+  // (the shine keeps a gentle curve of its own, so the window still slides across a flat face)
+  const vec2 e = vec2(0.10, 0.0);
+  vec2 curve = vec2(shapeAndPillow(p.xz + e.xy).y - shapeAndPillow(p.xz - e.xy).y, shapeAndPillow(p.xz + e.yx).y - shapeAndPillow(p.xz - e.yx).y) / (2.0 * e.x);
+  curve = curve * max(uSheen - uPuff, 0.0) * face + ripple * 0.05;
+  vec3 coat = uTurn * normalize(n - vec3(curve.x, 0.0, curve.y));
   float shine = schlick(0.045, dot(coat, V));
   return body * (1.0 - shine) + shine * min(studio(P, reflect(-V, coat)), vec3(6.0)) + glint(P, coat, V, 0.22);
 }
