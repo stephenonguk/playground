@@ -99,26 +99,99 @@ function makeBlackDeck(base) {
   return c;
 }
 
-// the wheels, in Ramp yellow. The wheels are the model's faces out past the trucks and below the deck: mark where those
-// sit in the texture, then paint whatever is black there (so the metal of the bearings stays metal)
-const WHEELS = [228, 242, 34];   // SOLAR
-function paintWheels(c, g) {
-  const w = c.width, h = c.height, m = scratch(w, h), mx = m.getContext('2d'), x = c.getContext('2d');
+// the wheels, in a neon each (per deck). The wheels are the model's faces out past the trucks and below the deck: mark
+// where those sit in the texture, then paint the black there in the neon, and darken the bearings (the metal) to black
+// so they contrast with it
+const BEARING = [9, 9, 9];
+// col is one [r,g,b], or a list of four (one per wheel: front/back x left/right) for a multicolour deck
+function paintWheels(c, g, col) {
+  const w = c.width, h = c.height, x = c.getContext('2d');
+  const multi = Array.isArray(col[0]), cols = multi ? col : [col];
   const uv = i => Array.isArray(g.uvs[0]) ? g.uvs[i] : [g.uvs[2 * i], g.uvs[2 * i + 1]];
   const onWheel = v => Math.abs(v.x) > 1.25 && Math.abs(Math.abs(v.z) - 2.75) < 0.45 && v.y > 0.07;
-  mx.lineWidth = 3; mx.lineJoin = 'round';        // a little over the edge, so no black creeps in when it is drawn small
-  mx.beginPath();
-  for (const f of g.faces) {
-    if (!f.every(i => onWheel(g.vertices[i]))) continue;
-    f.forEach((i, k) => { const [u, v] = uv(i); mx[k ? 'lineTo' : 'moveTo'](u * w, v * h); });
-    mx.closePath();
-  }
-  mx.fill(); mx.stroke();
-  const mask = mx.getImageData(0, 0, w, h).data, px = x.getImageData(0, 0, w, h), d = px.data;
-  for (let k = 0; k < d.length; k += 4) {
-    if (mask[k + 3] > 100 && d[k] + d[k + 1] + d[k + 2] < 130) { d[k] = WHEELS[0]; d[k + 1] = WHEELS[1]; d[k + 2] = WHEELS[2]; d[k + 3] = 255; }
-  }
+  const px = x.getImageData(0, 0, w, h), d = px.data;
+  cols.forEach((wc, q) => {
+    const m = scratch(w, h), mx = m.getContext('2d');
+    mx.lineWidth = 3; mx.lineJoin = 'round';        // a little over the edge, so no black creeps in when it is drawn small
+    mx.beginPath();
+    for (const f of g.faces) {
+      if (!f.every(i => onWheel(g.vertices[i]))) continue;
+      const v0 = g.vertices[f[0]];
+      if (multi && ((v0.x > 0 ? 2 : 0) + (v0.z > 0 ? 1 : 0)) !== q) continue;
+      f.forEach((i, k) => { const [u, v] = uv(i); mx[k ? 'lineTo' : 'moveTo'](u * w, v * h); });
+      mx.closePath();
+    }
+    mx.fill(); mx.stroke();
+    const mask = mx.getImageData(0, 0, w, h).data;
+    for (let k = 0; k < d.length; k += 4) {
+      if (mask[k + 3] <= 100) continue;
+      const to = d[k] + d[k + 1] + d[k + 2] < 130 ? wc : BEARING;
+      d[k] = to[0]; d[k + 1] = to[1]; d[k + 2] = to[2]; d[k + 3] = 255;
+    }
+  });
   x.putImageData(px, 0, 0);
+}
+
+// ---------- grip wear ----------
+// where the grip tape sits in the 1024 square texture (long way up the texture)
+const GRIP_PATCH = { x: 455, y: 292, w: 450, h: 732 };
+// a copy of the black deck, so each deck gets its own wheels and wear
+function cloneCanvas(src) {
+  const c = scratch(src.width, src.height); c.getContext('2d').drawImage(src, 0, 0); return c;
+}
+// worn grip: pale scuffs and bald patches where the feet and tricks land. o: { scuff, bald, edge, ends, scrape, mark }
+function wearGrip(c, o) {
+  const x = c.getContext('2d'), G = GRIP_PATCH, k = c.width / 1024;
+  const rr = (a, b) => a + Math.random() * (b - a);
+  x.save();
+  x.beginPath(); x.rect(G.x * k, G.y * k, G.w * k, G.h * k); x.clip();
+  x.translate(G.x * k, G.y * k); x.scale(k, k);
+  const W = G.w, H = G.h;
+  // soft pale scuffing, thickest in the middle where the feet go
+  for (let i = 0; i < o.scuff * 1400; i++) {
+    const px = W / 2 + (Math.random() + Math.random() - 1) * W * 0.5, py = H / 2 + (Math.random() + Math.random() - 1) * H * 0.42;
+    x.fillStyle = `rgba(${150 + Math.random() * 60 | 0},${145 + Math.random() * 55 | 0},${135 + Math.random() * 50 | 0},${0.05 + Math.random() * 0.22})`;
+    x.fillRect(px, py, 1 + Math.random() * 3, 1 + Math.random() * 2);
+  }
+  // bald patches: grip rubbed right through to pale wood
+  for (let n = 0; n < o.bald; n++) {
+    const cx = rr(W * 0.2, W * 0.8), cy = rr(H * 0.2, H * 0.8), r = rr(14, 40) * (0.7 + o.scuff * 0.2);
+    for (let i = 0; i < 260; i++) {
+      const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * r;
+      x.fillStyle = `rgba(${176 + Math.random() * 40 | 0},${158 + Math.random() * 36 | 0},${122 + Math.random() * 30 | 0},${0.12 + Math.random() * 0.4})`;
+      x.fillRect(cx + Math.cos(a) * d * 1.3, cy + Math.sin(a) * d, 1 + Math.random() * 3, 1 + Math.random() * 3);
+    }
+  }
+  // edges chewed by grinds and flip catches
+  for (let i = 0; i < o.edge * 900; i++) {
+    const side = Math.random() < 0.5 ? 0 : 1, d = Math.pow(Math.random(), 2.2) * 26, py = Math.random() * H;
+    x.fillStyle = `rgba(${170 + Math.random() * 60 | 0},${155 + Math.random() * 50 | 0},${130 + Math.random() * 40 | 0},${0.12 + Math.random() * 0.45})`;
+    x.fillRect(side ? W - d : d, py, 1 + Math.random() * 3, 1 + Math.random() * 4);
+  }
+  // nose and tail scraped
+  for (let i = 0; i < o.ends * 1100; i++) {
+    const top = Math.random() < 0.5, d = Math.pow(Math.random(), 2) * 70;
+    x.fillStyle = `rgba(${165 + Math.random() * 60 | 0},${150 + Math.random() * 50 | 0},${120 + Math.random() * 40 | 0},${0.1 + Math.random() * 0.4})`;
+    x.fillRect(Math.random() * W, top ? d : H - d, 1 + Math.random() * 4, 1 + Math.random() * 2);
+  }
+  // long scrapes along the deck
+  for (let n = 0; n < o.scrape; n++) {
+    const sx = rr(W * 0.1, W * 0.9), sy = rr(0, H * 0.7), len = rr(60, 230), dx = rr(-0.25, 0.25);
+    x.strokeStyle = `rgba(${190 + Math.random() * 40 | 0},${180 + Math.random() * 40 | 0},${160 + Math.random() * 40 | 0},${0.12 + Math.random() * 0.22})`;
+    x.lineWidth = rr(0.8, 2.4);
+    x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + dx * len, sy + len); x.stroke();
+  }
+  // a dab of colour left behind (wax, paint, sticker glue)
+  if (o.mark) {
+    for (let n = 0; n < 5; n++) {
+      const cx = rr(W * 0.15, W * 0.85), cy = rr(H * 0.15, H * 0.85);
+      for (let i = 0; i < 90; i++) {
+        x.fillStyle = `rgba(${o.mark[0]},${o.mark[1]},${o.mark[2]},${0.08 + Math.random() * 0.25})`;
+        x.fillRect(cx + (Math.random() - 0.5) * 36, cy + (Math.random() - 0.5) * 12, 1 + Math.random() * 3, 1 + Math.random() * 3);
+      }
+    }
+  }
+  x.restore();
 }
 
 // a peep on the black deck. size: the texture's width in px (the quiver's decks are small, so they make do with half).

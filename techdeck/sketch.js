@@ -79,10 +79,10 @@ const MODEL = !new URLSearchParams(location.search).has('classic');
 const MODEL_LEN = 9.628, MODEL_WHEEL_Y = 0.915;
 let boardModel, boardTex, bentAmp = 0;
 let stillBoard, bowBoard;   // the board in two parts, the grip tape and everything else, so the grip can stay matte: one set never bows
-const FLEX_K = 256, FLEX_C = 7;    // the deck's bend springs back: about 2.5 swings a second, dying out in just under a second
+const FLEX_K = 1000, FLEX_C = 36;  // a wooden deck: very stiff and quick, a tiny tight bend that is gone in a few frames
                                    // (K higher: quicker; C higher: fewer bounces)
-const FLEX_STOMP = 8, FLEX_LAND = 16;   // how hard it is set bowing by the foot coming down, and by the wheels hitting the floor
-const FLEX_MAX = 0.325;            // model units the middle dips at full bend (the model is 9.6 long)
+const FLEX_STOMP = 16, FLEX_LAND = 32;   // how hard it is set bowing by the foot coming down, and by the wheels hitting the floor
+const FLEX_MAX = 0.17;            // model units the middle dips at full bend (the model is 9.6 long)
 const prev = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, flex: 0 };   // last physics step, so drawing can blend between steps
 const pointer = { x: -1e4, y: -1e4, type: '' };
 let pushReadyAt = 0, resetAt = -1e9, backAt = -1e9, backIx = -1, fly = null;
@@ -99,11 +99,12 @@ const deckLength = () => clamp(width * SHARE, 110, 900);
 // the peeps: black decks, built from the board's texture in art.js. (The Ramp deck is out for now: { name: 'ramp' },
 // with no src, brings it back.) The one on the floor is remembered, by name
 const DECKS = [
-  { name: 'brows', src: 'decks/peep-brows.webp' },
-  { name: 'tongue', src: 'decks/peep-tongue.webp' },
-  { name: 'quiff', src: 'decks/peep-quiff.webp' },
-  { name: 'rainbow', src: 'decks/peep-rainbow.webp' },
-  { name: 'sunny', src: 'decks/peep-sunny.webp' },
+  { name: 'brows', src: 'decks/peep-brows.webp', wheel: [57, 255, 20], wear: { scuff: 1.0, bald: 3, edge: 0.8, ends: 0.6, scrape: 10, mark: null } },
+  { name: 'tongue', src: 'decks/peep-tongue.webp', wheel: [255, 46, 147], wear: { scuff: 2.2, bald: 9, edge: 1.6, ends: 1.4, scrape: 26, mark: [255, 46, 147] } },
+  { name: 'quiff', src: 'decks/peep-quiff.webp', wheel: [0, 229, 255], wear: { scuff: 0.5, bald: 1, edge: 0.3, ends: 0.3, scrape: 4, mark: null } },
+  { name: 'rainbow', src: 'decks/peep-rainbow.webp', wheel: [255, 122, 0], wear: { scuff: 1.6, bald: 5, edge: 2.2, ends: 0.9, scrape: 16, mark: [0, 229, 255] } },
+  { name: 'sunny', src: 'decks/peep-sunny.webp', wheel: [176, 38, 255], wear: { scuff: 2.8, bald: 12, edge: 1.2, ends: 2.0, scrape: 34, mark: null } },
+  { name: 'chaos', src: 'decks/peep-rainbow.webp', wheel: [[57, 255, 20], [255, 46, 147], [0, 229, 255], [255, 122, 0]], wear: { scuff: 1.3, bald: 6, edge: 1.4, ends: 1.0, scrape: 20, mark: [176, 38, 255] } },
 ];
 let deckIx = Math.max(0, DECKS.findIndex(dk => dk.name === localStorage.getItem('techdeck-deck')));
 const RACK_ON = MODEL && !PREVIEW && window.top === window;
@@ -414,9 +415,11 @@ function setup() {
       g.basePos = Float32Array.from(g.vertices.flatMap(v => [v.x, v.y, v.z]));
       g.bentPos = g.basePos.slice();
     }
-    const black = makeBlackDeck(boardTex);
-    paintWheels(black, boardModel);
+    const black0 = makeBlackDeck(boardTex);
     DECKS.forEach(dk => {
+      const black = cloneCanvas(black0);        // each deck gets its own neon wheels, black bearings and wear
+      paintWheels(black, boardModel, dk.wheel);
+      wearGrip(black, dk.wear);
       dk.tex = dk.img ? makePeepDeck(black, dk.img) : boardTex;
       if (RACK_ON) dk.rackTex = dk.img ? makePeepDeck(black, dk.img, 512, RACK_TURN) : boardTex;   // stood on end, for the quiver
     });
