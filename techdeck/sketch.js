@@ -100,11 +100,11 @@ const deckLength = () => clamp(width * SHARE, 110, 900);
 // with no src, brings it back.) The one on the floor is remembered, by name
 const DECKS = [
   { name: 'brows', src: 'decks/peep-brows.webp', base: [140, 235, 40], wheel: [176, 38, 255], wear: { scuff: 1.0, bald: 3, edge: 0.8, ends: 0.6, scrape: 10, mark: null } },
-  { name: 'tongue', src: 'decks/peep-tongue.webp', wheel: [255, 46, 147], wear: { scuff: 2.2, bald: 9, edge: 1.6, ends: 1.4, scrape: 26, mark: [255, 46, 147] } },
-  { name: 'quiff', src: 'decks/peep-quiff.webp', base: [240, 240, 236], wheel: [57, 255, 20], wear: { scuff: 0.5, bald: 1, edge: 0.3, ends: 0.3, scrape: 4, mark: null } },
+  { name: 'tongue', src: 'decks/peep-tongue.webp', pattern: { n: 4, size: 1.0, stagger: 0.14, tilt: 0.25 }, wheel: [255, 46, 147], wear: { scuff: 2.2, bald: 9, edge: 1.6, ends: 1.4, scrape: 26, mark: [255, 46, 147] } },
+  { name: 'quiff', src: 'decks/peep-quiff.webp', base: [240, 240, 236], pattern: { n: 5, size: 0.95, stagger: 0.12, tilt: 0.22 }, wheel: [57, 255, 20], wear: { scuff: 0.5, bald: 1, edge: 0.3, ends: 0.3, scrape: 4, mark: null } },
   { name: 'rainbow', src: 'decks/peep-rainbow.webp', wheel: [255, 122, 0], wear: { scuff: 1.6, bald: 5, edge: 2.2, ends: 0.9, scrape: 16, mark: [0, 229, 255] } },
-  { name: 'sunny', src: 'decks/peep-sunny.webp', wheel: [0, 229, 255], wear: { scuff: 2.8, bald: 12, edge: 1.2, ends: 2.0, scrape: 34, mark: null } },
-  { name: 'chaos', src: 'decks/peep-rainbow.webp', base: [90, 175, 255], wheel: [[57, 255, 20], [255, 46, 147], [0, 229, 255], [255, 122, 0]], wear: { scuff: 1.3, bald: 6, edge: 1.4, ends: 1.0, scrape: 20, mark: [176, 38, 255] } },
+  { name: 'sunny', src: 'decks/peep-sunny.webp', pattern: { n: 1, size: 2.7, stagger: 0, tilt: 0 }, wheel: [0, 229, 255], wear: { scuff: 2.8, bald: 12, edge: 1.2, ends: 2.0, scrape: 34, mark: null } },
+  { name: 'chaos', src: 'decks/peep-rainbow.webp', base: [90, 175, 255], pattern: { n: 3, size: 1.25, stagger: 0.1, tilt: 0.3 }, wheel: [[57, 255, 20], [255, 46, 147], [0, 229, 255], [255, 122, 0]], wear: { scuff: 1.3, bald: 6, edge: 1.4, ends: 1.0, scrape: 20, mark: [176, 38, 255] } },
 ];
 let deckIx = Math.max(0, DECKS.findIndex(dk => dk.name === localStorage.getItem('techdeck-deck')));
 const RACK_ON = MODEL && !PREVIEW && window.top === window;
@@ -420,8 +420,8 @@ function setup() {
       const black = dk.base ? makeBlackDeck(boardTex, dk.base) : cloneCanvas(black0);        // each deck gets its own neon wheels, black bearings and wear
       paintWheels(black, boardModel, dk.wheel);
       wearGrip(black, dk.wear);
-      dk.tex = dk.img ? makePeepDeck(black, dk.img, black.width, -Math.PI / 2, dk.wear, dk.base) : boardTex;
-      if (RACK_ON) dk.rackTex = dk.img ? makePeepDeck(black, dk.img, 512, RACK_TURN, dk.wear, dk.base) : boardTex;   // stood on end, for the quiver
+      dk.tex = dk.img ? makePeepDeck(black, dk.img, black.width, -Math.PI / 2, dk.wear, dk.base, dk.pattern) : boardTex;
+      if (RACK_ON) dk.rackTex = dk.img ? makePeepDeck(black, dk.img, 512, RACK_TURN, dk.wear, dk.base, dk.pattern) : boardTex;   // stood on end, for the quiver
     });
   }
   floorShader = createShader(FLOOR_VERT, FLOOR_FRAG);

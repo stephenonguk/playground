@@ -231,7 +231,7 @@ function wearBottom(c, o, flat = null) {
 // a peep on the black deck. size: the texture's width in px (the quiver's decks are small, so they make do with half).
 // turn: which way up the peep goes. The floor deck's lies the same way round as the Ramp wordmark it replaces, reading
 // across the deck; the quiver's decks stand on end, so theirs reads along it
-function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear = null, flat = null) {
+function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear = null, flat = null, pat = null) {
   const k = size / black.width, c = scratch(size, Math.round(black.height * k)), x = c.getContext('2d'), G = GRAPHIC;
   x.imageSmoothingQuality = 'high';
   x.drawImage(black, 0, 0, c.width, c.height);
@@ -240,10 +240,22 @@ function makePeepDeck(black, peep, size = black.width, turn = -Math.PI / 2, wear
   x.beginPath();
   x.rect(G.x * k, G.y * k, G.w * k, G.h * k);
   x.clip();
-  x.translate((G.x + G.w / 2) * k, (G.y + G.h / 2) * k);
-  x.rotate(turn);
-  if (flat) x.drawImage(cutPeep(peep, Math.round(s)).c, -s / 2, -s / 2, s, s);   // coloured deck: the peep cut out of its black square, outline kept
-  else { x.globalCompositeOperation = 'lighten'; x.drawImage(peep.canvas, -s / 2, -s / 2, s, s); }
+  if (pat) {                                       // the face multiplied down the deck: a stacked, sticker-bombed pattern
+    const sp = Math.round(G.w * pat.size * k), cut = cutPeep(peep, sp).c;
+    for (let i = 0; i < pat.n; i++) {
+      const t = (i + 0.5) / pat.n, side = (i % 2 ? 1 : -1) * pat.stagger * G.w * 0.5 * k;
+      x.save();
+      x.translate((G.x + G.w / 2) * k + side, (G.y + G.h * t) * k);
+      x.rotate(turn + pat.tilt * Math.sin(i * 2.7 + 1));
+      x.drawImage(cut, -sp / 2, -sp / 2, sp, sp);
+      x.restore();
+    }
+  } else {
+    x.translate((G.x + G.w / 2) * k, (G.y + G.h / 2) * k);
+    x.rotate(turn);
+    if (flat) x.drawImage(cutPeep(peep, Math.round(s)).c, -s / 2, -s / 2, s, s);   // coloured deck: the peep cut out of its black square, outline kept
+    else { x.globalCompositeOperation = 'lighten'; x.drawImage(peep.canvas, -s / 2, -s / 2, s, s); }
+  }
   x.restore();
   if (wear) wearBottom(c, wear, flat);
   return fromCanvas(c);
