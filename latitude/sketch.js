@@ -39,9 +39,10 @@ const LOOSE = {
   warp: 0.06,     // bends out of its plane, like a crisp
   speed: num('speed', 1),
 };
-// pulling tight is quick with a little overshoot, starting from the ring nearest the cursor; letting go is slow
-const TIGHTEN = { hz: 1.5, damping: 0.42, stagger: 0.025 };
-const LOOSEN = { hz: 0.45, damping: 0.85, spread: 0.35 };
+// pulling tight is quick with a little overshoot, starting from the ring nearest the cursor;
+// letting go springs them out almost as fast (Stephen: "react quicker, a bit slow on the cursor off")
+const TIGHTEN = { hz: 1.9, damping: 0.42, stagger: 0.018 };
+const LOOSEN = { hz: 1.2, damping: 0.6, spread: 0.1 };
 
 // ---- vectors
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
