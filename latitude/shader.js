@@ -41,8 +41,7 @@ out vec4 outColour;
 //  1 the ellipse's own axes on screen: r1, r2
 //  2 how its angle maps back to the ring's angle: w1, w2
 //  3 U (3D), centre depth       4 V (3D)       ring point = centre + U cos + V sin
-//  5 ring normal on screen, wave and warp heights
-//  6 wave lobes and phase, warp lobes and phase
+//  5, 6 spare
 uniform vec4 uRing[MAX_RINGS * 7];
 uniform int uRings;
 uniform vec2 uCenter;      // device px
@@ -92,7 +91,6 @@ float lineBlur(float d, float w, float s) {
 float ringSD(int k, vec2 P, out vec2 cs, out vec2 n2) {
   int i = k * 7;
   vec4 A = uRing[i], B = uRing[i + 1], C = uRing[i + 2], D = uRing[i + 3];
-  vec4 E = uRing[i + 4], F = uRing[i + 5], G = uRing[i + 6];
   vec2 ab = max(A.zw, vec2(0.002));
   vec2 d = P - A.xy;
   vec2 q = vec2(dot(d, B.xy), dot(d, B.zw));
@@ -104,32 +102,18 @@ float ringSD(int k, vec2 P, out vec2 cs, out vec2 n2) {
   n2 = g.x * B.xy + g.y * B.zw;
   vec2 qa = q / ab;
   float sd = length(q - e) * (dot(qa, qa) < 1.0 ? -1.0 : 1.0);
-  // loose rings: a wave in the ring's plane and a warp out of it, pushed along the screen normal
-  if (F.z != 0.0 || F.w != 0.0) {
-    float th = atan(cs.y, cs.x);
-    vec3 rad = D.xyz * cs.x + E.xyz * cs.y;
-    float rl = length(rad);
-    vec2 radxy = rl > 1e-6 ? rad.xy / rl : vec2(0.0);
-    float push = F.z * sin(G.x * th + G.y) * dot(radxy, n2) + F.w * sin(G.z * th + G.w) * dot(F.xy, n2);
-    // held back where the outline bends tightly (the ends of a flat ring), and pushing in also by how
-    // flat it is, so the line never folds into a point, balloons at a tip or breaks across the middle
-    vec2 sc = vec2(ab.x * cp.y, ab.y * cp.x);
-    float bend = pow(dot(sc, sc), 1.5) / (ab.x * ab.y);
-    float room = (push < 0.0 ? 0.6 * min(bend, ab.y) : 0.8 * bend) + 1e-6;
-    sd -= push / (1.0 + abs(push) / room);
-  }
   return sd;
 }
 
 // a cheap floor under ringSD's distance, to skip rings too far away to matter: a point on the ellipse's
-// own shape scaled by rn is at least |rn - 1| times the short semi-axis from it, less what the waves add
+// own shape scaled by rn is at least |rn - 1| times the short semi-axis from it
 float ringFloor(int k, vec2 P) {
   int i = k * 7;
-  vec4 A = uRing[i], B = uRing[i + 1], F = uRing[i + 5];
+  vec4 A = uRing[i], B = uRing[i + 1];
   vec2 ab = max(A.zw, vec2(0.002));
   vec2 d = P - A.xy;
   vec2 q = vec2(dot(d, B.xy), dot(d, B.zw));
-  return abs(length(q / ab) - 1.0) * min(ab.x, ab.y) - abs(F.z) - abs(F.w);
+  return abs(length(q / ab) - 1.0) * min(ab.x, ab.y);
 }
 
 vec3 ringColour(int k) {

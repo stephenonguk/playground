@@ -1,5 +1,7 @@
 // Latitude: a sphere made only of stacked latitude rings, white on black with a heat-map glow.
-// Hover over it and the rings pull tight into the sphere; move off and they loosen, drift and warp.
+// Move across it and the stack works like an accordion: the rings nearest the cursor are carried along,
+// the rest follow through their neighbours, so it spreads on one side and bunches on the other, then
+// springs back. Sideways, the stack bends and the rings tip to follow it.
 // The look is in shader.js. Motion is all here.
 
 const params = new URLSearchParams(location.search);
@@ -29,22 +31,17 @@ const GLOW = {
   fringe: '#5570FF',
 };
 
-// ---- loose: how far each ring wanders when you move off (all scale with how loose it is)
-const LOOSE = {
-  tilt: 20,       // degrees a ring tips away from the others
-  drift: 0.07,    // how far its centre wanders
-  size: 0.09,     // how much it swells or shrinks
-  squash: 0.1,    // how oval it goes
-  wave: 0.03,     // ripples in its own plane, as a share of its radius
-  warp: 0.06,     // bends out of its plane, like a crisp
-  speed: num('speed', 1),
+// ---- the accordion
+const ACCORDION = {
+  push: num('push', 9),         // how hard a moving cursor shoves the rings level with it
+  reach: 0.42,                  // how far up and down the stack that shove is felt (units)
+  hz: num('hz', 1.6),           // how fast a ring springs back
+  damping: num('damping', 0.3), // low, so it wobbles a few times before it settles
+  couple: num('couple', 1.2),   // how strongly each ring drags its neighbours, against its own spring
+  lean: num('lean', 0.45),      // how far the rings tip to follow the stack where it bends sideways
+  most: 0.4,                    // the furthest a ring goes, approached softly (units)
 };
-// pulling tight is quick with a little overshoot, starting from the ring nearest the cursor;
-// letting go springs them out almost as fast (Stephen: "react quicker, a bit slow on the cursor off")
-const TIGHTEN = { hz: 1.9, damping: 0.42, stagger: 0.018 };
-const LOOSEN = { hz: 1.2, damping: 0.6, spread: 0.1 };
 
-// ---- vectors
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -64,36 +61,32 @@ const POLE = [0, Math.cos(rad(LOOK_DOWN)), Math.sin(rad(LOOK_DOWN))];   // top t
 const AXIS1 = unit(cross([0, 0, 1], POLE));
 const AXIS2 = cross(POLE, AXIS1);
 
-// each ring wanders its own way
-let seed = 7;
-const rand = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const rings = Array.from({ length: RINGS }, () => ({
-  phase: Array.from({ length: 10 }, () => rand() * Math.PI * 2),
-  lobes: [2 + Math.floor(rand() * 2), 2 + Math.floor(rand() * 2)],
-  pace: 0.75 + rand() * 0.5,
-  loose: 1, vel: 0, target: 1, next: 1, wait: 0,
-}));
+const Z = [0, 0, 1];
+const STEP = Math.PI / (RINGS + 1);                          // latitude between rings
+const latOf = (k) => STEP * (k + 1) - Math.PI / 2;
+const restY = (k) => POLE[1] * Math.sin(latOf(k));           // a ring's height on screen at rest
+
+// each ring's offset on screen (units) and how fast it's moving
+const rings = Array.from({ length: RINGS }, () => ({ x: 0, y: 0, vx: 0, vy: 0 }));
+
+// where a ring is drawn: its offset, eased off softly so a hard flick can't throw it away
+function shown(g) {
+  const m = Math.hypot(g.x, g.y), most = ACCORDION.most;
+  const s = m > 1e-9 ? most * Math.tanh(m / most) / m : 1;
+  return [g.x * s, g.y * s];
+}
 
 // one ring's shape, written into the uniform block at offset o
-function ringShape(k, t, out, o) {
-  const g = rings[k], p = g.phase, L = g.loose, s = t * g.pace;
-  const lat = Math.PI * (k + 1) / (RINGS + 1) - Math.PI / 2;
-  let r = Math.cos(lat);
-
-  // tip the ring's plane
-  const psi = p[0] + 0.13 * s;
-  const hinge = add(mul(AXIS1, Math.cos(psi)), mul(AXIS2, Math.sin(psi)));
-  const tip = L * rad(LOOSE.tilt) * (0.55 + 0.45 * Math.sin(0.31 * s + p[1]));
-  const n = turn(POLE, hinge, tip), e1 = turn(AXIS1, hinge, tip);
-
-  // drift, swell and squash
-  const d = LOOSE.drift * L;
-  const C = add(mul(POLE, Math.sin(lat)), [d * Math.sin(0.23 * s + p[2]), d * Math.sin(0.19 * s + p[3]), d * Math.sin(0.27 * s + p[4])]);
-  r *= 1 + L * LOOSE.size * Math.sin(0.21 * s + p[5]);
-  const sq = L * LOOSE.squash * Math.sin(0.17 * s + p[6]);
-  const chi = p[7] + 0.11 * s;
-  const f1 = turn(e1, n, chi), f2 = cross(n, f1);
-  const U = mul(f1, r * (1 + sq)), V = mul(f2, r * (1 - sq));
+function ringShape(k, out, o) {
+  const lat = latOf(k), r = Math.cos(lat);
+  const [ox, oy] = shown(rings[k]);
+  // tip it to stay square to the stack where the stack bends sideways
+  const a = Math.max(0, k - 1), b = Math.min(RINGS - 1, k + 1);
+  const across = shown(rings[b])[0] - shown(rings[a])[0];
+  const tip = -Math.max(-0.4, Math.min(0.4, Math.atan(ACCORDION.lean * across / ((b - a) * STEP))));
+  const n = turn(POLE, Z, tip), e1 = turn(AXIS1, Z, tip);
+  const C = add(mul(POLE, Math.sin(lat)), [ox, oy, 0]);
+  const U = mul(e1, r), V = mul(cross(n, e1), r);
 
   // its outline on screen: an ellipse, put into its own axes
   const pp = U[0] * U[0] + U[1] * U[1], qq = U[0] * V[0] + U[1] * V[1], ss = V[0] * V[0] + V[1] * V[1];
@@ -103,94 +96,89 @@ function ringShape(k, t, out, o) {
   const wl = Math.hypot(w1[0], w1[1]);
   w1 = [w1[0] / wl, w1[1] / wl];
   const w2 = [-w1[1], w1[0]];
-  const a = Math.sqrt(l1), b = Math.sqrt(l2);
-  const r1 = a > 1e-9 ? [(U[0] * w1[0] + V[0] * w1[1]) / a, (U[1] * w1[0] + V[1] * w1[1]) / a] : [1, 0];
-  const r2 = b > 1e-6 ? [(U[0] * w2[0] + V[0] * w2[1]) / b, (U[1] * w2[0] + V[1] * w2[1]) / b] : [-r1[1], r1[0]];
+  const ea = Math.sqrt(l1), eb = Math.sqrt(l2);
+  const r1 = ea > 1e-9 ? [(U[0] * w1[0] + V[0] * w1[1]) / ea, (U[1] * w1[0] + V[1] * w1[1]) / ea] : [1, 0];
+  const r2 = eb > 1e-6 ? [(U[0] * w2[0] + V[0] * w2[1]) / eb, (U[1] * w2[0] + V[1] * w2[1]) / eb] : [-r1[1], r1[0]];
 
   out.set([
-    C[0], C[1], a, b,
+    C[0], C[1], ea, eb,
     r1[0], r1[1], r2[0], r2[1],
     w1[0], w1[1], w2[0], w2[1],
     U[0], U[1], U[2], C[2],
     V[0], V[1], V[2], 0,
-    n[0], n[1], L * LOOSE.wave * r, L * LOOSE.warp * r,
-    g.lobes[0], p[8] + 0.9 * s, g.lobes[1], p[9] - 0.6 * s,
+    0, 0, 0, 0,
+    0, 0, 0, 0,
   ], o);
 }
 
-// ---- tight or loose
-let tight = false;
-let pointer = null;           // css px, while the mouse is in the window
-let touching = false, focused = false;
+// ---- the cursor
+let pointer = null;           // css px, while the mouse is in the window or a finger is down
+let before = null;            // where the cursor was last frame (units)
+const speed = [0, 0];         // how fast it's moving (units a second), smoothed
 
-function sphereRadiusCss() { return Math.min(width, height) / FIT; }
-function overSphere() {
-  if (!pointer) return false;
-  return Math.hypot(pointer[0] - width / 2, pointer[1] - height / 2) < sphereRadiusCss() * 1.08;
+const perUnitCss = () => Math.min(width, height) / FIT;
+function cursorUnits() {
+  if (!pointer) return null;
+  return [(pointer[0] - width / 2) / perUnitCss(), (height / 2 - pointer[1]) / perUnitCss()];
 }
 
-function setTight(on) {
-  if (on === tight) return;
-  tight = on;
-  // the ring nearest the cursor goes first
-  let from = (RINGS - 1) / 2;
-  if (on && pointer) {
-    const y = Math.max(-1, Math.min(1, (height / 2 - pointer[1]) / sphereRadiusCss() / Math.cos(rad(LOOK_DOWN))));
-    from = (Math.asin(y) + Math.PI / 2) / (Math.PI / (RINGS + 1)) - 1;
-  }
-  rings.forEach((g, k) => {
-    g.next = on ? 0 : 1;
-    g.wait = on ? Math.abs(k - from) * TIGHTEN.stagger : Math.random() * LOOSEN.spread;
-    if (calm.matches) { g.loose = g.target = g.next; g.vel = 0; g.wait = 0; }
-  });
-  wake();
-}
-
-function want() {
-  if (PREVIEW) return;
-  setTight(focused || touching || overSphere());
+// the front-page tile swipes a pretend cursor through it: down, across, up, back
+const SWIPES = [[0.15, 1.6, 0.15, -1.6], [-1.6, -0.1, 1.6, 0.25], [-0.2, -1.6, -0.2, 1.6], [1.6, 0.3, -1.6, -0.2]];
+function previewCursor(t) {
+  const n = Math.floor(t / 2.6), f = (t % 2.6) / 0.8;
+  if (f > 1) return null;
+  const [x0, y0, x1, y1] = SWIPES[n % SWIPES.length];
+  const e = f * f * (3 - 2 * f);
+  return [x0 + (x1 - x0) * e, y0 + (y1 - y0) * e];
 }
 
 function listen() {
-  addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') { pointer = [e.clientX, e.clientY]; want(); } });
-  document.documentElement.addEventListener('pointerleave', () => { pointer = null; want(); });
-  addEventListener('blur', () => { pointer = null; touching = false; want(); });
-  canvasEl.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch') {
-      pointer = [e.clientX, e.clientY];
-      touching = overSphere();
-      want();
-    }
+  addEventListener('pointermove', (e) => { pointer = [e.clientX, e.clientY]; });
+  addEventListener('pointerdown', (e) => { pointer = [e.clientX, e.clientY]; });
+  const lift = (e) => { if (e.pointerType !== 'mouse') pointer = null; };
+  addEventListener('pointerup', lift);
+  addEventListener('pointercancel', lift);
+  document.documentElement.addEventListener('pointerleave', () => { pointer = null; });
+  addEventListener('blur', () => { pointer = null; });
+  // arrow keys give it a shove through the middle
+  const KEYS = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  canvasEl.addEventListener('keydown', (e) => {
+    const dir = KEYS[e.key];
+    if (!dir || calm.matches) return;
+    e.preventDefault();
+    rings.forEach((g, k) => {
+      const w = 1.4 * Math.exp(-((restY(k) / ACCORDION.reach) ** 2));
+      g.vx += dir[0] * w;
+      g.vy += dir[1] * w;
+    });
   });
-  const letGo = (e) => { if (e.pointerType === 'touch') { touching = false; pointer = null; want(); } };
-  addEventListener('pointerup', letGo);
-  addEventListener('pointercancel', letGo);
-  canvasEl.addEventListener('focus', () => { focused = true; want(); });
-  canvasEl.addEventListener('blur', () => { focused = false; want(); });
 }
 
-// ---- springs
-function stepRings(dt) {
-  let moving = false;
-  const steps = 4, h = dt / steps;
-  for (const g of rings) {
-    if (g.wait > 0) { g.wait -= dt; moving = true; continue; }
-    g.target = g.next;
-    const s = g.target === 0 ? TIGHTEN : LOOSEN;
-    const w = 2 * Math.PI * s.hz;
-    for (let i = 0; i < steps; i++) {
-      g.vel += (-w * w * (g.loose - g.target) - 2 * s.damping * w * g.vel) * h;
-      g.loose += g.vel * h;
-    }
-    if (Math.abs(g.loose - g.target) < 1e-4 && Math.abs(g.vel) < 1e-4) { g.loose = g.target; g.vel = 0; }
-    else moving = true;
+// ---- springs: each ring is held to its place and to its neighbours, and the moving cursor shoves the ones
+// level with it, harder the nearer it is to the sphere
+function stepRings(dt, cursor) {
+  const A = ACCORDION, w = 2 * Math.PI * A.hz, w2 = w * w;
+  const shove = rings.map((g, k) => {
+    if (!cursor) return 0;
+    const off = Math.hypot(cursor[0], cursor[1]);
+    const near = Math.max(0, Math.min(1, (1.7 - off) / 0.65));
+    const dy = (cursor[1] - restY(k) - g.y) / A.reach;
+    return A.push * near * near * (3 - 2 * near) * Math.exp(-dy * dy);
+  });
+  const steps = 8, h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    rings.forEach((g, k) => {
+      const lo = rings[k - 1] || g, hi = rings[k + 1] || g;
+      g.vx += (-w2 * g.x + w2 * A.couple * (lo.x + hi.x - 2 * g.x) - 2 * A.damping * w * g.vx + shove[k] * speed[0]) * h;
+      g.vy += (-w2 * g.y + w2 * A.couple * (lo.y + hi.y - 2 * g.y) - 2 * A.damping * w * g.vy + shove[k] * speed[1]) * h;
+    });
+    for (const g of rings) { g.x += g.vx * h; g.y += g.vy * h; }
   }
-  return moving;
 }
 
 // ---- drawing
 let scene, post, buffer, canvasEl;
-let clock = 0, last = 0;
+let last = 0;
 const block = new Float32Array(24 * 7 * 4);
 const bottomColour = linear(BOTTOM), topColour = linear(TOP), fringe = linear(GLOW.fringe);
 
@@ -213,12 +201,9 @@ function setup() {
   noStroke();
   canvasEl.tabIndex = 0;
   canvasEl.setAttribute('role', 'img');
-  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Hover over it to pull the rings tight.');
+  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Move across it, or press the arrow keys, and the stack bunches and spreads like an accordion.');
   fitToChip();
-  if (PREVIEW) {
-    let on = false;
-    setInterval(() => { if (!document.hidden) setTight(on = !on); }, 3200);
-  } else listen();
+  if (!PREVIEW) listen();
 }
 
 function wake() { if (!isLooping()) loop(); }
@@ -228,15 +213,25 @@ function draw() {
   const now = performance.now();
   const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
   last = now;
-  if (!calm.matches) clock += dt * LOOSE.speed;
-  stepRings(dt);
+  if (calm.matches) {          // reduced motion: the sphere sits still, grain and all
+    render();
+    noLoop();
+    return;
+  }
+  const cursor = PREVIEW ? previewCursor(now / 1000) : cursorUnits();
+  const raw = cursor && before ? [(cursor[0] - before[0]) / dt, (cursor[1] - before[1]) / dt] : [0, 0];
+  before = cursor;
+  const m = Math.hypot(raw[0], raw[1]);
+  if (m > 12) { raw[0] *= 12 / m; raw[1] *= 12 / m; }
+  const ease = 1 - Math.exp(-dt * 30);
+  speed[0] += (raw[0] - speed[0]) * ease;
+  speed[1] += (raw[1] - speed[1]) * ease;
+  stepRings(dt, cursor);
   render();
-  // hold still only when nothing moves at all: reduced motion and settled
-  if (calm.matches && rings.every((g) => g.loose === g.target && g.wait <= 0)) noLoop();
 }
 
 function render() {
-  for (let k = 0; k < RINGS; k++) ringShape(k, clock, block, k * 28);
+  for (let k = 0; k < RINGS; k++) ringShape(k, block, k * 28);
   const d = pixelDensity(), w = width * d, h = height * d;
   const perUnit = Math.min(w, h) / FIT, scale = perUnit / REF;
   const frame = calm.matches ? 0 : Math.floor(performance.now() / 1000 * 24);   // grain moves at 24 fps
