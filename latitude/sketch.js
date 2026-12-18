@@ -1,7 +1,8 @@
 // Latitude: a sphere made only of stacked latitude rings, white on black with a heat-map glow.
-// Move across it and the stack works like an accordion: the rings nearest the cursor are carried along,
-// the rest follow through their neighbours, so it spreads on one side and bunches on the other, then
-// springs back. Sideways, the stack bends and the rings tip to follow it.
+// Move across it and the stack works like an accordion: push down (or up) and the rings level with the
+// cursor are carried along, shoving the ones ahead so the stack bunches that way and spreads behind, and it
+// stays like that while the cursor is on the sphere. Move off and it springs back. Sideways, the stack
+// bends like a slinky and the rings tip to follow it, then spring straight back.
 // The look is in shader.js. Motion is all here.
 
 const params = new URLSearchParams(location.search);
@@ -33,13 +34,17 @@ const GLOW = {
 
 // ---- the accordion
 const ACCORDION = {
-  push: num('push', 9),         // how hard a moving cursor shoves the rings level with it
+  push: num('push', 9),         // sideways: how hard a moving cursor shoves the rings level with it
+  grab: num('grab', 6),         // up and down: how firmly the cursor carries the rings level with it (they slip)
+  friction: 4,                  // up and down while the cursor is on the sphere: stops the rings where it leaves them
+  gap: num('gap', 0.036),       // how close two rings can bunch (units; the tube is 0.014 thick)
+  end: 0.1,                     // how far the end rings can be pushed past their places (units)
   reach: 0.42,                  // how far up and down the stack that shove is felt (units)
   hz: num('hz', 1.6),           // how fast a ring springs back
   damping: num('damping', 0.3), // low, so it wobbles a few times before it settles
   couple: num('couple', 1.2),   // how strongly each ring drags its neighbours, against its own spring
   lean: num('lean', 0.45),      // how far the rings tip to follow the stack where it bends sideways
-  most: 0.4,                    // the furthest a ring goes, approached softly (units)
+  most: 0.4,                    // the furthest a ring goes sideways, approached softly (units)
 };
 
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -69,11 +74,11 @@ const restY = (k) => POLE[1] * Math.sin(latOf(k));           // a ring's height 
 // each ring's offset on screen (units) and how fast it's moving
 const rings = Array.from({ length: RINGS }, () => ({ x: 0, y: 0, vx: 0, vy: 0 }));
 
-// where a ring is drawn: its offset, eased off softly so a hard flick can't throw it away
+// where a ring is drawn: sideways it's eased off softly, so a hard flick can't throw it away
+// (up and down the stack itself keeps it in: rings can't pass each other or go far past the ends)
 function shown(g) {
-  const m = Math.hypot(g.x, g.y), most = ACCORDION.most;
-  const s = m > 1e-9 ? most * Math.tanh(m / most) / m : 1;
-  return [g.x * s, g.y * s];
+  const most = ACCORDION.most;
+  return [most * Math.tanh(g.x / most), g.y];
 }
 
 // one ring's shape, written into the uniform block at offset o
@@ -122,13 +127,13 @@ function cursorUnits() {
   return [(pointer[0] - width / 2) / perUnitCss(), (height / 2 - pointer[1]) / perUnitCss()];
 }
 
-// the front-page tile swipes a pretend cursor through it: down, across, up, back
-const SWIPES = [[0.15, 1.6, 0.15, -1.6], [-1.6, -0.1, 1.6, 0.25], [-0.2, -1.6, -0.2, 1.6], [1.6, 0.3, -1.6, -0.2]];
+// the front-page tile plays a pretend cursor: in from the top, push down, hold, leave; across; then up from below
+const SWIPES = [[0.1, 1.5, 0.1, -0.55, 1.0], [-1.6, -0.1, 1.6, 0.25, 0], [-0.15, -1.5, -0.15, 0.55, 1.0]];
 function previewCursor(t) {
-  const n = Math.floor(t / 2.6), f = (t % 2.6) / 0.8;
-  if (f > 1) return null;
-  const [x0, y0, x1, y1] = SWIPES[n % SWIPES.length];
-  const e = f * f * (3 - 2 * f);
+  const n = Math.floor(t / 3), f = (t % 3) / 0.75;
+  const [x0, y0, x1, y1, stay] = SWIPES[n % SWIPES.length];
+  if (f > 1 + stay / 0.75) return null;
+  const e = Math.min(1, f) ** 2 * (3 - 2 * Math.min(1, f));
   return [x0 + (x1 - x0) * e, y0 + (y1 - y0) * e];
 }
 
@@ -154,25 +159,53 @@ function listen() {
   });
 }
 
-// ---- springs: each ring is held to its place and to its neighbours, and the moving cursor shoves the ones
-// level with it, harder the nearer it is to the sphere
+// ---- springs. Sideways each ring is held to its place and its neighbours, and the moving cursor shoves the
+// ones level with it. Up and down the cursor carries them; while it's on the sphere nothing pulls them back,
+// so the stack stays as it's left, and once it's off they spring home
+let hold = 0;                 // 1 while the cursor is on the sphere
+
 function stepRings(dt, cursor) {
   const A = ACCORDION, w = 2 * Math.PI * A.hz, w2 = w * w;
-  const shove = rings.map((g, k) => {
-    if (!cursor) return 0;
-    const off = Math.hypot(cursor[0], cursor[1]);
-    const near = Math.max(0, Math.min(1, (1.7 - off) / 0.65));
+  const off = cursor ? Math.hypot(cursor[0], cursor[1]) : 9;
+  const near = Math.max(0, Math.min(1, (1.7 - off) / 0.65));
+  const reachOf = (k, g) => {
     const dy = (cursor[1] - restY(k) - g.y) / A.reach;
-    return A.push * near * near * (3 - 2 * near) * Math.exp(-dy * dy);
-  });
+    return near * near * (3 - 2 * near) * Math.exp(-dy * dy);
+  };
+  const feel = rings.map((g, k) => (cursor ? reachOf(k, g) : 0));
+  // all the way on in a tenth of a second (any spring left over would creep the stack back), off in 0.15 s
+  hold = off < 1.25 ? Math.min(1, hold + dt / 0.1) : Math.max(0, hold - dt / 0.15);
+  const free = (1 - hold) ** 2;
   const steps = 8, h = dt / steps;
   for (let i = 0; i < steps; i++) {
     rings.forEach((g, k) => {
       const lo = rings[k - 1] || g, hi = rings[k + 1] || g;
-      g.vx += (-w2 * g.x + w2 * A.couple * (lo.x + hi.x - 2 * g.x) - 2 * A.damping * w * g.vx + shove[k] * speed[0]) * h;
-      g.vy += (-w2 * g.y + w2 * A.couple * (lo.y + hi.y - 2 * g.y) - 2 * A.damping * w * g.vy + shove[k] * speed[1]) * h;
+      const pull = cursor ? reachOf(k, g) : 0;
+      g.vx += (-w2 * g.x + w2 * A.couple * (lo.x + hi.x - 2 * g.x) - 2 * A.damping * w * g.vx + A.push * feel[k] * speed[0]) * h;
+      g.vy += (free * (-w2 * g.y + w2 * A.couple * (lo.y + hi.y - 2 * g.y) - 2 * A.damping * w * g.vy)
+        - hold * A.friction * g.vy + A.grab * pull * (speed[1] - g.vy)) * h;
     });
     for (const g of rings) { g.x += g.vx * h; g.y += g.vy * h; }
+    keepOrder();
+  }
+}
+
+// rings bunch but never pass each other, and the end rings only go a little past their places, so pushing
+// down piles the stack up at the bottom (and pushing up, at the top)
+function keepOrder() {
+  const A = ACCORDION, top = RINGS - 1;
+  for (let it = 0; it < 3; it++) {
+    for (let k = 1; k < RINGS; k++) {
+      const a = rings[k - 1], b = rings[k];
+      const over = restY(k - 1) + a.y + A.gap - (restY(k) + b.y);
+      if (over > 0) {
+        a.y -= over / 2;
+        b.y += over / 2;
+        if (a.vy > b.vy) a.vy = b.vy = (a.vy + b.vy) / 2;
+      }
+    }
+    if (rings[0].y < -A.end) { rings[0].y = -A.end; rings[0].vy = Math.max(0, rings[0].vy); }
+    if (rings[top].y > A.end) { rings[top].y = A.end; rings[top].vy = Math.min(0, rings[top].vy); }
   }
 }
 
@@ -201,7 +234,7 @@ function setup() {
   noStroke();
   canvasEl.tabIndex = 0;
   canvasEl.setAttribute('role', 'img');
-  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Move across it, or press the arrow keys, and the stack bunches and spreads like an accordion.');
+  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Push down or up across it and the stack bunches like an accordion and stays until you move off; the arrow keys shove it too.');
   fitToChip();
   if (!PREVIEW) listen();
 }
