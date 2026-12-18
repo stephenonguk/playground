@@ -3,6 +3,8 @@
 // cursor are carried along, shoving the ones ahead so the stack bunches that way and spreads behind, and it
 // stays like that while the cursor is on the sphere. Move off and it springs back. Sideways, the stack
 // bends like a slinky and the rings tip to follow it, then spring straight back.
+// While it moves, a sunset (pink at the top through to yellow at the bottom) flows through the rings, carried up
+// or down with them, and drains back to white as they settle.
 // The look is in shader.js. Motion is all here.
 
 const params = new URLSearchParams(location.search);
@@ -45,6 +47,18 @@ const ACCORDION = {
   couple: num('couple', 1.2),   // how strongly each ring drags its neighbours, against its own spring
   lean: num('lean', 0.45),      // how far the rings tip to follow the stack where it bends sideways
   most: 0.4,                    // the furthest a ring goes sideways, approached softly (units)
+};
+
+// ---- the sunset that flows through the rings while the stack moves
+const SUNSET = {
+  ramp: ['#FF1F8F', '#FF4F6A', '#FF8E3C', '#FFD447'],   // top to bottom: hot pink (the Blender pass's), coral, orange, yellow
+  period: 4,                    // units from pink to yellow and back (the sphere is 2 tall: pink top, yellow bottom)
+  full: num('full', 0.6),       // how fast the rings have to move, on average, for the full colour (units a second)
+  rise: 0.1,                    // seconds to colour up
+  fade: num('fade', 1.2),       // seconds to drain back to white once it's still
+  carry: 1.0,                   // the gradient moves with the rings: pushing down flows it down
+  drift: 0.6,                   // and keeps flowing that way while it's coloured (units a second)
+  least: num('tint', 0),        // ?tint=1 keeps it coloured, for tuning
 };
 
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -209,11 +223,31 @@ function keepOrder() {
   }
 }
 
+// ---- the sunset: coloured by how fast the rings are moving, and carried up or down with them
+let tint = 0, flow = 0, flowDir = -1;
+
+function stepSunset(dt) {
+  const S = SUNSET;
+  let moving = 0, vy = 0;
+  for (const g of rings) { moving += Math.hypot(g.vx, g.vy); vy += g.vy; }
+  moving /= RINGS;
+  vy /= RINGS;
+  const want = Math.min(1, moving / S.full);
+  tint += (want - tint) * (1 - Math.exp(-dt / (want > tint ? S.rise : S.fade)));
+  if (Math.abs(vy) > 0.05) flowDir = Math.sign(vy);
+  flow += (vy * S.carry + flowDir * S.drift * tint) * dt;
+  // as the colour drains, slide back to the plain sunset (pink top, yellow bottom), so the next push starts there
+  const home = Math.round(flow / S.period) * S.period;
+  flow += (home - flow) * (1 - Math.exp(-dt * 2 * (1 - tint)));
+  flow %= S.period;
+}
+
 // ---- drawing
 let scene, post, buffer, canvasEl;
 let last = 0;
 const block = new Float32Array(24 * 7 * 4);
 const bottomColour = linear(BOTTOM), topColour = linear(TOP), fringe = linear(GLOW.fringe);
+const ramp = SUNSET.ramp.flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));   // sRGB
 
 function setup() {
   createCanvas(windowWidth, windowHeight, WEBGL);
@@ -234,7 +268,7 @@ function setup() {
   noStroke();
   canvasEl.tabIndex = 0;
   canvasEl.setAttribute('role', 'img');
-  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Push down or up across it and the stack bunches like an accordion and stays until you move off; the arrow keys shove it too.');
+  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Push down or up across it and the stack bunches like an accordion and stays until you move off, and a pink to yellow sunset flows through it while it moves; the arrow keys shove it too.');
   fitToChip();
   if (!PREVIEW) listen();
 }
@@ -260,6 +294,7 @@ function draw() {
   speed[0] += (raw[0] - speed[0]) * ease;
   speed[1] += (raw[1] - speed[1]) * ease;
   stepRings(dt, cursor);
+  stepSunset(dt);
   render();
 }
 
@@ -290,6 +325,10 @@ function render() {
   set('uCell', cell);
   set('uFrame', frame % 100000);
   set('uDebug', num('debug', 0));
+  set('uSun', Math.max(tint, SUNSET.least));
+  set('uFlow', flow);
+  set('uPeriod', SUNSET.period);
+  set('uRamp', ramp);
   quad(-1, -1, 1, -1, 1, 1, -1, 1);
   buffer.end();
 
