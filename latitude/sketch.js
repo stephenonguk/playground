@@ -1,8 +1,9 @@
 // Latitude: a sphere made only of stacked latitude rings, white on black with a heat-map glow.
 // Move across it and the stack works like an accordion: push down (or up) and the rings level with the
 // cursor are carried along, shoving the ones ahead so the stack bunches that way and spreads behind, and it
-// stays like that while the cursor is on the sphere. Move off and it springs back. Sideways, the stack
-// bends like a slinky and the rings tip to follow it, then spring straight back.
+// stays like that while the cursor is on the sphere; sideways, the rings level with it slide toward its side.
+// Move off and the rings go home one after another, outward from where it left. It all moves like a machine:
+// driven at a set speed, braked to a dead stop, no springs or bounce, rings always level.
 // While it moves, a sunset (pink at the top through to yellow at the bottom) flows through the rings, carried up
 // or down with them, and drains back to white as they settle.
 // The look is in shader.js. Motion is all here.
@@ -34,19 +35,20 @@ const GLOW = {
   fringe: '#5570FF',
 };
 
-// ---- the accordion
+// ---- the accordion, run like a machine: no springs, no bounce. Every move is driven like a motor (up to a
+// top speed, then braking at a fixed rate so it stops dead on its mark), and the rings stay level
 const ACCORDION = {
-  push: num('push', 9),         // sideways: how hard a moving cursor shoves the rings level with it
-  grab: num('grab', 6),         // up and down: how firmly the cursor carries the rings level with it (they slip)
-  friction: 4,                  // up and down while the cursor is on the sphere: stops the rings where it leaves them
+  carry: num('carry', 0.6),     // up and down: the rings level with the cursor move at this share of its speed (they slip)
+  bite: 30,                     // how fast a ring takes up a new speed, or stops dead (per second)
+  slide: num('slide', 0.28),    // sideways: how far the rings level with the cursor slide toward its side (units)
   gap: num('gap', 0.036),       // how close two rings can bunch (units; the tube is 0.014 thick)
   end: 0.1,                     // how far the end rings can be pushed past their places (units)
-  reach: 0.42,                  // how far up and down the stack that shove is felt (units)
-  hz: num('hz', 1.6),           // how fast a ring springs back
-  damping: num('damping', 0.3), // low, so it wobbles a few times before it settles
-  couple: num('couple', 1.2),   // how strongly each ring drags its neighbours, against its own spring
-  lean: num('lean', 0.45),      // how far the rings tip to follow the stack where it bends sideways
-  most: 0.4,                    // the furthest a ring goes sideways, approached softly (units)
+  reach: 0.42,                  // how far up and down the stack the cursor is felt (units)
+  speed: num('speed', 2.2),     // the motor: top speed (units a second)
+  accel: num('accel', 14),      // and how hard it speeds up and brakes (units a second, per second)
+  stagger: num('stagger', 0.035), // seconds between rings setting off home, outward from where the cursor let go
+  lean: num('lean', 0),         // rings stay level (the springy version tipped them: try ?lean=0.45)
+  most: 0.4,                    // the furthest a ring can go sideways: a hard stop (units)
 };
 
 // ---- the sunset that flows through the rings while the stack moves
@@ -88,11 +90,9 @@ const restY = (k) => POLE[1] * Math.sin(latOf(k));           // a ring's height 
 // each ring's offset on screen (units) and how fast it's moving
 const rings = Array.from({ length: RINGS }, () => ({ x: 0, y: 0, vx: 0, vy: 0 }));
 
-// where a ring is drawn: sideways it's eased off softly, so a hard flick can't throw it away
-// (up and down the stack itself keeps it in: rings can't pass each other or go far past the ends)
+// where a ring is drawn (keepOrder holds it inside its stops)
 function shown(g) {
-  const most = ACCORDION.most;
-  return [most * Math.tanh(g.x / most), g.y];
+  return [g.x, g.y];
 }
 
 // one ring's shape, written into the uniform block at offset o
@@ -159,45 +159,75 @@ function listen() {
   addEventListener('pointercancel', lift);
   document.documentElement.addEventListener('pointerleave', () => { pointer = null; });
   addEventListener('blur', () => { pointer = null; });
-  // arrow keys give it a shove through the middle
+  // arrow keys jog the middle of the stack that way; the motor brings it straight back
   const KEYS = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
   canvasEl.addEventListener('keydown', (e) => {
     const dir = KEYS[e.key];
     if (!dir || calm.matches) return;
     e.preventDefault();
     rings.forEach((g, k) => {
-      const w = 1.4 * Math.exp(-((restY(k) / ACCORDION.reach) ** 2));
-      g.vx += dir[0] * w;
-      g.vy += dir[1] * w;
+      const w = 0.2 * Math.exp(-((restY(k) / ACCORDION.reach) ** 2));
+      g.x += dir[0] * w;
+      g.y += dir[1] * w;
+      g.vx = g.vy = 0;
     });
+    keepOrder();
   });
 }
 
-// ---- springs. Sideways each ring is held to its place and its neighbours, and the moving cursor shoves the
-// ones level with it. Up and down the cursor carries them; while it's on the sphere nothing pulls them back,
-// so the stack stays as it's left, and once it's off they spring home
-let hold = 0;                 // 1 while the cursor is on the sphere
+// ---- the machine. While the cursor is on the sphere: up and down it carries the rings level with it and the
+// rest stop dead, so the stack stays as it's left; sideways those rings are driven toward the cursor's side.
+// Once it lets go, the rings set off home one after another, outward from where it was, each driven home
+// flat out and braked to a dead stop on its place
+let clock = 0, wasOn = false, lastY = 0;
+const releaseAt = new Array(RINGS).fill(0);
+
+// one axis of one ring, driven toward `to` like a motor: speed up at a fixed rate to the top speed, then brake
+// just in time to stop on the mark (planned at 80% of the braking it has, so it never overshoots)
+function drive(g, ax, to, h) {
+  const A = ACCORDION, v = 'v' + ax, d = to - g[ax];
+  if (Math.abs(d) < 2e-4 && Math.abs(g[v]) < 0.05) { g[ax] = to; g[v] = 0; return; }   // on the mark: stop
+  const want = Math.sign(d) * Math.min(A.speed, Math.sqrt(1.6 * A.accel * Math.abs(d)));
+  g[v] += Math.max(-A.accel * h, Math.min(A.accel * h, want - g[v]));
+}
 
 function stepRings(dt, cursor) {
-  const A = ACCORDION, w = 2 * Math.PI * A.hz, w2 = w * w;
+  const A = ACCORDION;
+  clock += dt;
   const off = cursor ? Math.hypot(cursor[0], cursor[1]) : 9;
   const near = Math.max(0, Math.min(1, (1.7 - off) / 0.65));
-  const reachOf = (k, g) => {
+  const on = off < 1.25;
+  if (on) lastY = cursor[1];
+  if (wasOn && !on) {
+    // let go: the ring nearest where the cursor was goes first, then outward from it
+    let first = 0;
+    rings.forEach((g, k) => {
+      if (Math.abs(restY(k) + g.y - lastY) < Math.abs(restY(first) + rings[first].y - lastY)) first = k;
+    });
+    rings.forEach((g, k) => { releaseAt[k] = clock + A.stagger * Math.abs(k - first); });
+  }
+  wasOn = on;
+  const pullOf = (k, g) => {
+    if (!cursor) return 0;
     const dy = (cursor[1] - restY(k) - g.y) / A.reach;
     return near * near * (3 - 2 * near) * Math.exp(-dy * dy);
   };
-  const feel = rings.map((g, k) => (cursor ? reachOf(k, g) : 0));
-  // all the way on in a tenth of a second (any spring left over would creep the stack back), off in 0.15 s
-  hold = off < 1.25 ? Math.min(1, hold + dt / 0.1) : Math.max(0, hold - dt / 0.15);
-  const free = (1 - hold) ** 2;
+  const side = cursor ? Math.max(-1, Math.min(1, cursor[0])) * A.slide : 0;
   const steps = 8, h = dt / steps;
   for (let i = 0; i < steps; i++) {
     rings.forEach((g, k) => {
-      const lo = rings[k - 1] || g, hi = rings[k + 1] || g;
-      const pull = cursor ? reachOf(k, g) : 0;
-      g.vx += (-w2 * g.x + w2 * A.couple * (lo.x + hi.x - 2 * g.x) - 2 * A.damping * w * g.vx + A.push * feel[k] * speed[0]) * h;
-      g.vy += (free * (-w2 * g.y + w2 * A.couple * (lo.y + hi.y - 2 * g.y) - 2 * A.damping * w * g.vy)
-        - hold * A.friction * g.vy + A.grab * pull * (speed[1] - g.vy)) * h;
+      const pull = pullOf(k, g);
+      const bite = 1 - Math.exp(-A.bite * h);
+      if (on) {
+        drive(g, 'x', pull * side, h);
+        g.vy += (pull * A.carry * speed[1] - g.vy) * bite;   // carried while the cursor moves, dead still when it stops
+      } else if (clock < releaseAt[k]) {
+        g.vx -= g.vx * bite;                                 // waiting its turn
+        g.vy -= g.vy * bite;
+      } else {
+        drive(g, 'x', 0, h);
+        drive(g, 'y', 0, h);
+      }
     });
     for (const g of rings) { g.x += g.vx * h; g.y += g.vy * h; }
     keepOrder();
@@ -220,6 +250,9 @@ function keepOrder() {
     }
     if (rings[0].y < -A.end) { rings[0].y = -A.end; rings[0].vy = Math.max(0, rings[0].vy); }
     if (rings[top].y > A.end) { rings[top].y = A.end; rings[top].vy = Math.min(0, rings[top].vy); }
+  }
+  for (const g of rings) {     // sideways stops
+    if (Math.abs(g.x) > A.most) { g.x = Math.sign(g.x) * A.most; g.vx = 0; }
   }
 }
 
@@ -268,7 +301,7 @@ function setup() {
   noStroke();
   canvasEl.tabIndex = 0;
   canvasEl.setAttribute('role', 'img');
-  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Push down or up across it and the stack bunches like an accordion and stays until you move off, and a pink to yellow sunset flows through it while it moves; the arrow keys shove it too.');
+  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Push down or up across it and the stack bunches like an accordion and stays until you move off, then the rings drive home one after another; a pink to yellow sunset flows through it while it moves. The arrow keys jog it too.');
   fitToChip();
   if (!PREVIEW) listen();
 }
