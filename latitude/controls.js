@@ -1,24 +1,31 @@
-// The Latitude panel: number of rings, the gradient (when it shows, and its four colours top to bottom), and the
+// The Latitude panel: number of rings and their stroke width, the gradient (when it shows, and its four colours top to bottom), and the
 // rotation (turn round the vertical, tilt toward you, and spin). It works through window.latitude (sketch.js) and
-// keeps the address in step, so a setting can be shared: ?rings= ?sun= ?ramp= ?turn= ?tilt= ?spin=
+// keeps the address in step, so a setting can be shared: ?rings= ?stroke= ?sun= ?ramp= ?turn= ?tilt= ?spin=
 // (note: sketch.js has its own top-level `history`, so the browser's is window.history here)
 (function () {
   const L = window.latitude, panel = document.querySelector('.panel');
   if (!panel) return;
   if (!L || document.documentElement.classList.contains('embedded')) { panel.remove(); return; }
 
-  const DEFAULT = { rings: 16, sun: 'moving', ramp: ['#FF1F8F', '#FF4F6A', '#FF8E3C', '#FFD447'], turn: 0, tilt: 17, spin: 0 };
+  const DEFAULT = { rings: 16, stroke: 1, sun: 'moving', ramp: ['#FF1F8F', '#FF4F6A', '#FF8E3C', '#FFD447'], turn: 0, tilt: 17, spin: 0 };
   const field = (n) => panel.querySelector('#' + n);
   const show = (n, text) => { panel.querySelector(`output[for="${n}"]`).textContent = text; };
   const deg = (v) => String(Math.round(v)).padStart(2, '0') + '°';
   const swatches = [...panel.querySelectorAll('[data-stop]')];
   const sunButtons = [...panel.querySelectorAll('[data-sun]')];
   const NOTE = { moving: 'WHILE IT MOVES', always: 'ALWAYS ON', off: 'WHITE' };
+  // the stroke slider is even in ratio, not in size: 0.25x at the left, 1x in the middle, 4x at the right
+  const strokeOf = (v) => 0.25 * Math.pow(16, v / 100);
+  const sliderOf = (x) => Math.round(100 * Math.log(x / 0.25) / Math.log(16));
+  const tidy = (x) => Math.round(x * 100) / 100;
 
   // ---- the panel shows what the sphere is doing
   function sync() {
+    field('rings').max = L.MAX_RINGS;   // (48, or fewer if the graphics chip hasn't room)
     field('rings').value = L.rings;
     show('rings', String(L.rings).padStart(2, '0'));
+    field('stroke').value = sliderOf(L.LINE.stroke);
+    show('stroke', L.LINE.stroke.toFixed(2) + 'X');
     field('turn').value = Math.round(L.VIEW.turn);
     show('turn', deg(L.VIEW.turn));
     field('tilt').value = Math.round(L.VIEW.tilt);
@@ -36,6 +43,7 @@
     const p = new URLSearchParams(location.search);
     const put = (k, v, d) => (v === d ? p.delete(k) : p.set(k, v));
     put('rings', String(L.rings), String(DEFAULT.rings));
+    put('stroke', String(L.LINE.stroke), String(DEFAULT.stroke));
     put('sun', L.SUNSET.mode, DEFAULT.sun);
     put('ramp', L.SUNSET.ramp.map((h) => h.slice(1).toLowerCase()).join(','), DEFAULT.ramp.map((h) => h.slice(1).toLowerCase()).join(','));
     put('turn', String(Math.round(L.VIEW.turn)), String(DEFAULT.turn));
@@ -49,6 +57,11 @@
   const changed = () => { sync(); shareLater(); };
 
   field('rings').addEventListener('input', (e) => { L.setRings(+e.target.value); changed(); });
+  field('stroke').addEventListener('input', (e) => {
+    const v = +e.target.value;
+    L.setStroke(Math.abs(v - 50) <= 1 ? 1 : tidy(strokeOf(v)));   // it clicks onto 1x in the middle
+    changed();
+  });
   field('turn').addEventListener('input', (e) => { L.setView({ turn: +e.target.value }); changed(); });
   field('tilt').addEventListener('input', (e) => { L.setView({ tilt: +e.target.value }); changed(); });
   field('spin').addEventListener('input', (e) => { L.setView({ spin: +e.target.value }); changed(); });
@@ -61,6 +74,7 @@
   }));
   panel.querySelector('.reset').addEventListener('click', () => {
     L.setRings(DEFAULT.rings);
+    L.setStroke(DEFAULT.stroke);
     L.setView({ turn: DEFAULT.turn, tilt: DEFAULT.tilt, spin: DEFAULT.spin });
     L.setRamp(DEFAULT.ramp);
     L.setSun(DEFAULT.sun);
@@ -83,4 +97,5 @@
   })();
 
   sync();
+  addEventListener('load', () => setTimeout(sync, 0));   // once the sketch has checked the chip
 })();

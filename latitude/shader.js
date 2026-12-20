@@ -37,14 +37,13 @@ precision highp float;
 precision highp int;
 out vec4 outColour;
 
-#define MAX_RINGS 24
-// per ring, seven vec4s:
+#define MAX_RINGS 24   // (sketch.js swaps in what this graphics chip has room for)
+// per ring, five vec4s:
 //  0 centre on screen, semi-axes a, b
 //  1 the ellipse's own axes on screen: r1, r2
 //  2 how its angle maps back to the ring's angle: w1, w2
 //  3 U (3D), centre depth       4 V (3D)       ring point = centre + U cos + V sin
-//  5, 6 spare
-uniform vec4 uRing[MAX_RINGS * 7];
+uniform vec4 uRing[MAX_RINGS * 5];
 uniform int uRings;
 uniform vec2 uCenter;      // device px
 uniform float uPx;         // device px per unit
@@ -106,7 +105,7 @@ float lineBlur(float d, float w, float s) {
 // signed distance (units, outside positive) from P to ring k's centre line.
 // cs: cos and sin of the ring angle there. n2: the outward normal on screen.
 float ringSD(int k, vec2 P, out vec2 cs, out vec2 n2) {
-  int i = k * 7;
+  int i = k * 5;
   vec4 A = uRing[i], B = uRing[i + 1], C = uRing[i + 2], D = uRing[i + 3];
   vec2 ab = max(A.zw, vec2(0.002));
   vec2 d = P - A.xy;
@@ -125,7 +124,7 @@ float ringSD(int k, vec2 P, out vec2 cs, out vec2 n2) {
 // a cheap floor under ringSD's distance, to skip rings too far away to matter: a point on the ellipse's
 // own shape scaled by rn is at least |rn - 1| times the short semi-axis from it
 float ringFloor(int k, vec2 P) {
-  int i = k * 7;
+  int i = k * 5;
   vec4 A = uRing[i], B = uRing[i + 1];
   vec2 ab = max(A.zw, vec2(0.002));
   vec2 d = P - A.xy;
@@ -173,7 +172,7 @@ void main() {
     float sd = ringSD(k, P, cs, n2);
     float cov = clamp((uRho - abs(sd)) / px + 0.5, 0.0, 1.0);
     if (cov <= 0.0) continue;
-    int i = k * 7;
+    int i = k * 5;
     vec3 U = uRing[i + 3].xyz, V = uRing[i + 4].xyz;
     vec3 T = V * cs.x - U * cs.y;
     T = length(T) > 1e-6 ? normalize(T) : vec3(1.0, 0.0, 0.0);

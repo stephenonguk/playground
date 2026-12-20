@@ -19,10 +19,12 @@ const rad = (d) => d * Math.PI / 180;
 const num = (k, d) => (params.has(k) && isFinite(+params.get(k)) ? +params.get(k) : d);
 
 // ---- the sphere (same as the Blender build)
-const MAX_RINGS = 24;          // the shader has room for this many
+let MAX_RINGS = 48;            // the most rings (fewer if this graphics chip hasn't room for them: see setup)
 const clampRings = (n) => Math.round(Math.min(MAX_RINGS, Math.max(2, n)));
 let RINGS = clampRings(num('rings', 16));   // try ?rings=21 (or the panel)
-const THICK = 0.014;          // tube diameter; the sphere's radius is 1
+const THICK = 0.014;          // tube diameter at stroke 1; the sphere's radius is 1
+const clampStroke = (v) => Math.min(4, Math.max(0.25, v));
+const LINE = { stroke: clampStroke(num('stroke', 1)) };   // the stroke width, as a multiple of the Blender tube
 // the rotation: tilt is how far the top leans toward you (the Blender camera looked down 17°), rotation turns it
 // round the vertical, and spin keeps turning it (degrees a second). Rings are circles, so turning it round its
 // own pole would change nothing: these are the turns you can see
@@ -164,8 +166,6 @@ function ringShape(k, out, o) {
     w1[0], w1[1], w2[0], w2[1],
     U[0], U[1], U[2], C[2],
     V[0], V[1], V[2], 0,
-    0, 0, 0, 0,
-    0, 0, 0, 0,
   ], o);
 }
 
@@ -303,12 +303,16 @@ function stepRings(dt, cursor) {
 
 // the plan bunches but never passes, and the end rings only go so far past their places, so pushing down
 // piles the stack up at the bottom (and pushing up, at the top)
+// how close two rings can bunch: the set gap, or less if the rings already sit closer than that at rest
+// (lots of rings, or tipped right over), so they're never shoved apart just sitting there
+const gapNow = () => Math.min(ACCORDION.gap, 0.85 * (restY(1) - restY(0)));
+
 function orderPlan() {
-  const A = ACCORDION, top = RINGS - 1;
+  const A = ACCORDION, top = RINGS - 1, gap = gapNow();
   for (let it = 0; it < 3; it++) {
     for (let k = 1; k < RINGS; k++) {
       const a = plan[k - 1], b = plan[k];
-      const over = restY(k - 1) + a.y + A.gap - (restY(k) + b.y);
+      const over = restY(k - 1) + a.y + gap - (restY(k) + b.y);
       if (over > 0) { a.y -= over / 2; b.y += over / 2; }
     }
     plan[0].y = Math.max(plan[0].y, -A.end);
@@ -318,10 +322,10 @@ function orderPlan() {
 
 // the rings themselves never pass each other either (they follow their plans a little apart in time)
 function keepOrder() {
-  const A = ACCORDION;
+  const A = ACCORDION, gap = gapNow();
   for (let k = 1; k < RINGS; k++) {
     const a = rings[k - 1], b = rings[k];
-    const over = restY(k - 1) + a.y + A.gap * 0.6 - (restY(k) + b.y);
+    const over = restY(k - 1) + a.y + gap * 0.6 - (restY(k) + b.y);
     if (over > 0) {
       a.y -= over / 2;
       b.y += over / 2;
@@ -355,7 +359,7 @@ function stepSunset(dt) {
 // ---- drawing
 let scene, post, buffer, canvasEl;
 let last = 0;
-const block = new Float32Array(24 * 7 * 4);
+let block = new Float32Array(MAX_RINGS * 5 * 4);   // five vec4s a ring
 const bottomColour = linear(BOTTOM), topColour = linear(TOP), fringe = linear(GLOW.fringe);
 const toRamp = (list) => list.flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));   // sRGB
 let ramp = toRamp(SUNSET.ramp);
@@ -373,7 +377,14 @@ function setup() {
     noLoop();
     return;
   }
-  scene = createShader(VERT, SCENE);
+  // as many rings as the chip has room for (five vec4s each, plus room for the rest of the uniforms)
+  const room = Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40) / 5);
+  if (room < MAX_RINGS) {
+    MAX_RINGS = Math.max(16, room);
+    block = new Float32Array(MAX_RINGS * 5 * 4);
+    if (RINGS > MAX_RINGS) window.latitude.setRings(MAX_RINGS);
+  }
+  scene = createShader(VERT, SCENE.replace(/#define MAX_RINGS \d+/, '#define MAX_RINGS ' + MAX_RINGS));
   post = createShader(VERT, POST);
   buffer = createFramebuffer({ antialias: false, depth: false });
   noStroke();
@@ -412,7 +423,7 @@ function draw() {
 }
 
 function render() {
-  for (let k = 0; k < RINGS; k++) ringShape(k, block, k * 28);
+  for (let k = 0; k < RINGS; k++) ringShape(k, block, k * 20);
   const d = pixelDensity(), w = width * d, h = height * d;
   const perUnit = Math.min(w, h) / FIT, scale = perUnit / REF;
   const frame = calm.matches ? 0 : Math.floor(performance.now() / 1000 * 24);   // grain moves at 24 fps
@@ -426,7 +437,7 @@ function render() {
   set('uRings', RINGS);
   set('uCenter', [w / 2, h / 2]);
   set('uPx', perUnit);
-  set('uRho', THICK / 2);
+  set('uRho', THICK * LINE.stroke / 2);
   set('uSigma', GLOW.blurs.map(([s]) => s * GLOW.sigma / REF));
   set('uWeight', GLOW.blurs.map(([, k]) => k));
   set('uSpray', GLOW.spray / REF);
@@ -479,8 +490,10 @@ function fitToChip() {
 // ---- for the panel (controls.js)
 function redrawIfStill() { if (scene && !isLooping()) redraw(); }
 window.latitude = {
-  VIEW, SUNSET, MAX_RINGS,
+  VIEW, SUNSET, LINE,
+  get MAX_RINGS() { return MAX_RINGS; },
   get rings() { return RINGS; },
+  setStroke(v) { LINE.stroke = clampStroke(v); redrawIfStill(); },
   setRings(n) {
     n = clampRings(n);
     if (n === RINGS) return;
