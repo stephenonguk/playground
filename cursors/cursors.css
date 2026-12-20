@@ -1,0 +1,60 @@
+/* Cursor Burst: the page and its panel (a Surface Black block, Lausanne, small mono numbers, as on Latitude). */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #E4F222; }
+canvas { display: block; touch-action: none; outline: none; cursor: none; user-select: none; -webkit-user-select: none; }
+/* top left: Back (on the Playground) and Reset, Surface Black blocks like the Playground's back button */
+.corner { position: fixed; z-index: 5; top: 24px; left: 24px; display: flex; gap: 8px; }
+.embedded .corner, .embedded .panel, .bare .corner, .bare .panel { display: none; }
+.scene-reset {
+  display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px 0 16px; border: 0; cursor: pointer;
+  background: var(--surface-black, #1A1919); color: var(--white, #fff);
+  font: 400 18px/1 var(--sans, "Helvetica Neue", Arial, sans-serif); letter-spacing: -0.18px; -webkit-font-smoothing: antialiased;
+}
+.scene-reset svg { width: 22px; height: 22px; display: block; }
+.scene-reset .arrow { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.scene-reset:hover { background: var(--black, #0C0A08); }
+.scene-reset:focus-visible { outline: 2px solid var(--black, #0C0A08); outline-offset: 3px; }
+
+.panel {
+  position: fixed; z-index: 6; top: 24px; right: 24px; width: 272px;
+  background: var(--surface-black, #1A1919); color: var(--white, #fff);
+  font: 400 15px/1.2 var(--sans, "Helvetica Neue", Arial, sans-serif); letter-spacing: -0.15px; -webkit-font-smoothing: antialiased;
+  user-select: none; -webkit-user-select: none;
+}
+.panel button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.panel :focus-visible { outline: 2px solid var(--white, #fff); outline-offset: 2px; }
+.panel-head { display: flex; width: 100%; align-items: center; justify-content: space-between; height: 52px; padding: 0 18px; }
+.panel-head svg { width: 18px; height: 18px; transition: transform 0.3s var(--out, ease-out); }
+.panel-head .arrow { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.panel.closed .panel-head svg { transform: rotate(180deg); }
+.panel.closed .panel-body { display: none; }
+.panel-body { padding: 4px 18px 18px; display: grid; gap: 16px; max-height: calc(100dvh - 100px); overflow: auto; }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 10px; }
+.mono, .row output { font: 11px var(--mono, ui-monospace, Menlo, monospace); letter-spacing: 0.04em; color: var(--hushed-reverse, rgba(255,255,255,0.5)); }
+.row > :last-child { grid-column: 1 / -1; }
+.rule { height: 1px; background: #3D3B37; }
+
+.panel input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; margin: 0; background: none; cursor: pointer; }
+.panel input[type=range]::-webkit-slider-runnable-track { height: 2px; background: #54524D; }
+.panel input[type=range]::-moz-range-track { height: 2px; background: #54524D; }
+.panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -5px; background: var(--white, #fff); border: 0; }
+.panel input[type=range]::-moz-range-thumb { width: 12px; height: 12px; background: var(--white, #fff); border: 0; border-radius: 0; }
+
+.swatches, .names { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.swatches input { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; padding: 0; border: 1px solid #3D3B37; background: none; cursor: pointer; }
+.swatches input::-webkit-color-swatch-wrapper { padding: 0; }
+.swatches input::-webkit-color-swatch { border: 0; border-radius: 0; }
+.swatches input::-moz-color-swatch { border: 0; border-radius: 0; }
+.names { margin-top: 6px; }
+.names span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.buttons { display: flex; gap: 8px; }
+.btn { height: 32px; padding: 0 14px; border: 1px solid #54524D !important; font-size: 13px !important; }
+.btn:hover { background: #2A2929 !important; }
+.keys { margin: 0; line-height: 1.6; }
+
+@media (max-width: 720px) {
+  .corner { top: calc(16px + env(safe-area-inset-top)); left: 16px; }
+  .scene-reset { height: 44px; padding: 0 16px 0 12px; font-size: 16px; gap: 8px; }
+  .scene-reset svg { width: 20px; height: 20px; }
+  .panel { top: auto; bottom: calc(16px + env(safe-area-inset-bottom)); left: 16px; right: 16px; width: auto; }
+  .panel-body { max-height: 52dvh; }
+}

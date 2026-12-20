@@ -75,7 +75,8 @@
     .glass .art { background: #F6E3CB; }
     .latitude .art { background: #000; }
     .dollar .art { background: #F0EFE5; }
-    .arcade iframe, .rock iframe, .techdeck iframe, .glass iframe, .latitude iframe, .dollar iframe {
+    .cursors .art { background: var(--solar); }
+    .arcade iframe, .rock iframe, .techdeck iframe, .glass iframe, .latitude iframe, .dollar iframe, .cursors iframe {
       position: absolute; top: 0; left: 50%;
       width: 1280px; height: 800px; border: 0;
       transform-origin: 0 0; transform: translateX(calc(-640px * var(--s, 0.35))) scale(var(--s, 0.35));
@@ -153,6 +154,13 @@
         </div>
       </div>
     </a>
+    <a class="tile cursors" href="cursors/" aria-label="Cursor Burst">
+      <div class="art">
+        <div class="arcade-scale">
+          <iframe src="cursors/?preview" title="Cursor Burst preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
+        </div>
+      </div>
+    </a>
     <a class="tile retake" href="retake-local/" aria-label="Retake Local">
       <div class="art">
         <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path fill="#E4F222" d="M7 4.5v15l12.5-7.5z"/></svg>
@@ -165,7 +173,7 @@
   <script>
     // ---------- tiles ----------
     // Fill each square tile with the live preview (drawn at 1280 x 800), centred and cropped.
-    document.querySelectorAll('.arcade .art, .rock .art, .techdeck .art, .glass .art, .latitude .art, .dollar .art').forEach((art) => {
+    document.querySelectorAll('.arcade .art, .rock .art, .techdeck .art, .glass .art, .latitude .art, .dollar .art, .cursors .art').forEach((art) => {
       const frame = art.querySelector('iframe');
       new ResizeObserver(([e]) => frame.style.setProperty('--s', Math.max(e.contentRect.width / 1280, e.contentRect.height / 800))).observe(art);
     });
