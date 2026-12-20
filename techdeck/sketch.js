@@ -537,6 +537,7 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   const ax = pxVx / L, ay = pxVy / L, sp = Math.hypot(ax, ay);
   const impossible = fromTail && held >= HOLD_FULL;
   if (sp < minSpeed && !impossible) return false;
+  setStance(fromTail, end);
   let vz = clamp(3.0 + 0.3 * sp, impossible ? 3.6 : 3.0, 5.4);          // deck lengths per second
   while (vz > POP_MIN && !fits(d.z, vz)) vz -= 0.1;   // never pop it off the top of the page
   vz = Math.max(vz, POP_MIN);
@@ -569,6 +570,19 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   return true;
 }
 
+// the nose is the +length end of the deck. Popping the nose is a nollie; rolling tail-first when you pop is fakie
+function setStance(fromTail, end) {
+  const d = deck, along = d.vx * Math.cos(d.yaw) + d.vy * Math.sin(d.yaw);
+  d.fakie = along < -0.25 * deckLength();
+  d.nollie = fromTail && end > 0;
+}
+function withStance(name) {
+  const d = deck, pre = (d.fakie ? 'fakie ' : '') + (d.nollie ? 'nollie' : '');
+  if (name === 'ollie') return d.nollie ? pre : d.fakie ? 'fakie ollie' : 'ollie';
+  return pre ? pre.trim() + ' ' + name : name;
+}
+const HYPE = { 3: 'nice', 5: 'sick', 8: 'gnarly', 12: 'unreal', 20: 'legend' };   // called out as the streak climbs
+
 const onBack = () => Math.abs(Math.round(deck.roll / Math.PI)) % 2 === 1;
 
 // a bop on a board lying on its back: it hops and turns over to land wheels down again
@@ -585,6 +599,7 @@ function bop() {
 // tap a tail: that end slaps down and the board pops straight up, rocking level again
 function ollie(end) {
   const d = deck, L = deckLength();
+  setStance(true, end);
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI + end * 0.3; d.lR = d.lP = 0;
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true; d.bop = false;
   d.vz = 3.4 * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
@@ -758,14 +773,14 @@ function landed(nz) {
   const t = (d.roll - d.roll0) / TWO_PI_, startOver = Math.abs(Math.round(d.roll0 / Math.PI)) % 2 === 1;
   const nr = d.flipped ? Math.round(t * 2) / 2 : 0, ny = d.flipped ? Math.round((d.yaw - d.yaw0) / Math.PI) : 0, np = d.planPitch;
   if (!nr && !ny && !np) {                                   // a plain ollie: nice, but it does not count towards the streak
-    if (d.catch || wheelsDown) flash('ollie', 'good');
+    if (d.catch || wheelsDown) flash(withStance('ollie'), 'good');
     else { flash('bail', 'bad'); streak = 0; showScore(); }
     return;
   }
   if (d.catch || wheelsDown) {                               // stomped, or just landed wheels down: both count
     streak++;
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
-    flash(trickName(nr, ny, np) + (d.catch ? ' · clean' : ''), 'good');
+    flash(withStance(trickName(nr, ny, np)) + (d.catch ? ' · clean' : '') + (HYPE[streak] ? ' · ' + HYPE[streak] : ''), 'good');
   } else {                                                   // came down on its side or grip down: say which way to adjust
     const off = startOver ? 0.5 : 0, aim = Math.max(Math.round(Math.abs(t) - off) + off, off || 1), short = Math.abs(t) < aim;   // nearest landable spin, at least one flip
     streak = 0;
@@ -777,11 +792,17 @@ function landed(nz) {
 function trickName(nr, ny, np = 0) {
   if (np) return !nr && !ny ? 'impossible' : 'impossible flip';
   if (nr % 1) return 'flip back';
-  const r = Math.abs(nr), y = Math.abs(ny), flip = nr > 0 ? 'kickflip' : 'heelflip';
-  if (!r) return !y ? 'ollie' : y === 1 ? 'shove-it' : y === 2 ? '360 shove-it' : y * 180 + ' shove-it';
-  if (r === 1) return !y ? flip : y === 1 ? 'varial ' + flip : y === 2 ? (nr > 0 ? 'tre flip' : 'laser flip') : flip + ' ' + y * 180;
-  if (r === 2) return 'double ' + flip + (y ? ' ' + y * 180 : '');
-  return r + 'x ' + flip;
+  const r = Math.abs(nr), y = Math.abs(ny), kick = nr > 0, flip = kick ? 'kickflip' : 'heelflip';
+  const same = Math.sign(ny) === Math.sign(nr);                    // the shove going the same way as the flip: varial / inward-style; against it: hardflip-style
+  if (!r) return !y ? 'ollie' : y === 1 ? (ny > 0 ? 'pop shove-it' : 'FS pop shove-it') : y === 2 ? '360 shove-it' : y * 180 + ' shove-it';
+  if (r === 1) {
+    if (!y) return flip;
+    if (y === 1) return kick ? (same ? 'varial kickflip' : 'hardflip') : (same ? 'varial heelflip' : 'inward heelflip');
+    if (y === 2) return kick ? 'tre flip' : 'laser flip';
+    return flip + ' ' + y * 180;
+  }
+  const mult = r === 2 ? 'double ' : r === 3 ? 'triple ' : r + 'x ';
+  return mult + flip + (y ? ' ' + y * 180 : '');
 }
 
 // ---------- hud ----------
