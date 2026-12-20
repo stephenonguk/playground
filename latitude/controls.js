@@ -1,0 +1,86 @@
+// The Latitude panel: number of rings, the gradient (when it shows, and its four colours top to bottom), and the
+// rotation (turn round the vertical, tilt toward you, and spin). It works through window.latitude (sketch.js) and
+// keeps the address in step, so a setting can be shared: ?rings= ?sun= ?ramp= ?turn= ?tilt= ?spin=
+// (note: sketch.js has its own top-level `history`, so the browser's is window.history here)
+(function () {
+  const L = window.latitude, panel = document.querySelector('.panel');
+  if (!panel) return;
+  if (!L || document.documentElement.classList.contains('embedded')) { panel.remove(); return; }
+
+  const DEFAULT = { rings: 16, sun: 'moving', ramp: ['#FF1F8F', '#FF4F6A', '#FF8E3C', '#FFD447'], turn: 0, tilt: 17, spin: 0 };
+  const field = (n) => panel.querySelector('#' + n);
+  const show = (n, text) => { panel.querySelector(`output[for="${n}"]`).textContent = text; };
+  const deg = (v) => String(Math.round(v)).padStart(2, '0') + '°';
+  const swatches = [...panel.querySelectorAll('[data-stop]')];
+  const sunButtons = [...panel.querySelectorAll('[data-sun]')];
+  const NOTE = { moving: 'WHILE IT MOVES', always: 'ALWAYS ON', off: 'WHITE' };
+
+  // ---- the panel shows what the sphere is doing
+  function sync() {
+    field('rings').value = L.rings;
+    show('rings', String(L.rings).padStart(2, '0'));
+    field('turn').value = Math.round(L.VIEW.turn);
+    show('turn', deg(L.VIEW.turn));
+    field('tilt').value = Math.round(L.VIEW.tilt);
+    show('tilt', deg(L.VIEW.tilt));
+    field('spin').value = L.VIEW.spin;
+    show('spin', L.VIEW.spin ? deg(L.VIEW.spin) + '/S' : 'OFF');
+    sunButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sun === L.SUNSET.mode)));
+    panel.querySelector('#sun-note').textContent = NOTE[L.SUNSET.mode];
+    swatches.forEach((s, i) => { s.value = L.SUNSET.ramp[i].toLowerCase(); });
+    panel.querySelector('.strip').style.background = `linear-gradient(90deg, ${L.SUNSET.ramp.join(', ')})`;
+  }
+
+  // ---- and the address keeps the setting (only what's been changed from the default)
+  function share() {
+    const p = new URLSearchParams(location.search);
+    const put = (k, v, d) => (v === d ? p.delete(k) : p.set(k, v));
+    put('rings', String(L.rings), String(DEFAULT.rings));
+    put('sun', L.SUNSET.mode, DEFAULT.sun);
+    put('ramp', L.SUNSET.ramp.map((h) => h.slice(1).toLowerCase()).join(','), DEFAULT.ramp.map((h) => h.slice(1).toLowerCase()).join(','));
+    put('turn', String(Math.round(L.VIEW.turn)), String(DEFAULT.turn));
+    put('tilt', String(Math.round(L.VIEW.tilt)), String(DEFAULT.tilt));
+    put('spin', String(L.VIEW.spin), String(DEFAULT.spin));
+    const q = p.toString();
+    window.history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+  }
+  let shareSoon = 0;
+  const shareLater = () => { clearTimeout(shareSoon); shareSoon = setTimeout(share, 200); };
+  const changed = () => { sync(); shareLater(); };
+
+  field('rings').addEventListener('input', (e) => { L.setRings(+e.target.value); changed(); });
+  field('turn').addEventListener('input', (e) => { L.setView({ turn: +e.target.value }); changed(); });
+  field('tilt').addEventListener('input', (e) => { L.setView({ tilt: +e.target.value }); changed(); });
+  field('spin').addEventListener('input', (e) => { L.setView({ spin: +e.target.value }); changed(); });
+  sunButtons.forEach((b) => b.addEventListener('click', () => { L.setSun(b.dataset.sun); changed(); }));
+  swatches.forEach((s, i) => s.addEventListener('input', () => {
+    const ramp = L.SUNSET.ramp.slice();
+    ramp[i] = s.value.toUpperCase();
+    L.setRamp(ramp);
+    changed();
+  }));
+  panel.querySelector('.reset').addEventListener('click', () => {
+    L.setRings(DEFAULT.rings);
+    L.setView({ turn: DEFAULT.turn, tilt: DEFAULT.tilt, spin: DEFAULT.spin });
+    L.setRamp(DEFAULT.ramp);
+    L.setSun(DEFAULT.sun);
+    changed();
+  });
+
+  // open and shut (shut to start with on a phone, where it would cover the sphere)
+  const head = panel.querySelector('.panel-head');
+  const setOpen = (open) => { panel.classList.toggle('closed', !open); head.setAttribute('aria-expanded', String(open)); };
+  head.addEventListener('click', () => setOpen(panel.classList.contains('closed')));
+  if (matchMedia('(max-width: 720px)').matches) setOpen(false);
+
+  // while it spins, the rotation slider turns with it
+  (function follow() {
+    if (L.VIEW.spin && !panel.classList.contains('closed')) {
+      field('turn').value = Math.round(L.VIEW.turn);
+      show('turn', deg(L.VIEW.turn));
+    }
+    requestAnimationFrame(follow);
+  })();
+
+  sync();
+})();

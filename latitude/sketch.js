@@ -9,6 +9,7 @@
 // a slow ripple runs up the stack, so it's never quite still. Rings always level.
 // While it moves, a sunset (pink at the top through to yellow at the bottom) flows through the rings, carried up
 // or down with them, and drains back to white as they settle.
+// The panel (controls.js) sets the number of rings, the gradient and the rotation, through window.latitude.
 // The look is in shader.js. Motion is all here.
 
 const params = new URLSearchParams(location.search);
@@ -18,9 +19,18 @@ const rad = (d) => d * Math.PI / 180;
 const num = (k, d) => (params.has(k) && isFinite(+params.get(k)) ? +params.get(k) : d);
 
 // ---- the sphere (same as the Blender build)
-const RINGS = Math.round(Math.min(24, Math.max(2, num('rings', 16))));   // try ?rings=21
+const MAX_RINGS = 24;          // the shader has room for this many
+const clampRings = (n) => Math.round(Math.min(MAX_RINGS, Math.max(2, n)));
+let RINGS = clampRings(num('rings', 16));   // try ?rings=21 (or the panel)
 const THICK = 0.014;          // tube diameter; the sphere's radius is 1
-const LOOK_DOWN = 17;         // degrees the camera looks down on it
+// the rotation: tilt is how far the top leans toward you (the Blender camera looked down 17°), rotation turns it
+// round the vertical, and spin keeps turning it (degrees a second). Rings are circles, so turning it round its
+// own pole would change nothing: these are the turns you can see
+const VIEW = {
+  tilt: Math.min(75, Math.max(-75, num('tilt', 17))),
+  turn: num('turn', 0),
+  spin: num('spin', 0),
+};
 const FIT = 2.5;              // units across the short side of the window (the render: 2.5 across 1600 px)
 const BOTTOM = '#FFFFFF';     // ring colours, bottom ring to top (was hot pink #FF1F8F to warm orange #FF7A45)
 const TOP = '#FFFFFF';
@@ -76,7 +86,9 @@ const SUNSET = {
   carry: 1.0,                   // the gradient moves with the rings: pushing down flows it down
   drift: 0.6,                   // and keeps flowing that way while it's coloured (units a second)
   least: num('tint', 0),        // ?tint=1 keeps it coloured, for tuning
+  mode: ['moving', 'always', 'off'].includes(params.get('sun')) ? params.get('sun') : 'moving',   // when it shows
 };
+if (/^([0-9a-f]{6},){3}[0-9a-f]{6}$/i.test(params.get('ramp') || '')) SUNSET.ramp = params.get('ramp').split(',').map((h) => '#' + h);
 
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
@@ -93,17 +105,29 @@ const linear = (hex) => [1, 3, 5].map((i) => {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 });
 
-const POLE = [0, Math.cos(rad(LOOK_DOWN)), Math.sin(rad(LOOK_DOWN))];   // top tipped toward you
-const AXIS1 = unit(cross([0, 0, 1], POLE));
-const AXIS2 = cross(POLE, AXIS1);
+// the pole (top of the stack) and the stack's own frame on screen. All the motion happens in that frame: y along the
+// stack (as it appears on screen), x across it, so pushing and bending still run along the stack however it's turned
+let POLE, AXIS1, AXIS2, SPAN = 1, ALONG = [0, 1], ACROSS = [1, 0];
+function orient() {
+  const t = rad(VIEW.tilt), r = rad(VIEW.turn);
+  POLE = [Math.sin(t) * Math.sin(r), Math.cos(t), Math.sin(t) * Math.cos(r)];   // top tipped toward you, then turned
+  AXIS1 = unit(cross([0, 0, 1], POLE));
+  AXIS2 = cross(POLE, AXIS1);
+  SPAN = Math.hypot(POLE[0], POLE[1]);                       // how tall the stack looks, per unit of sphere
+  ALONG = [POLE[0] / SPAN, POLE[1] / SPAN];
+  ACROSS = [ALONG[1], -ALONG[0]];
+}
+orient();
+const toStack = (v) => [v[0] * ACROSS[0] + v[1] * ACROSS[1], v[0] * ALONG[0] + v[1] * ALONG[1]];
+const toScreen = (v) => [v[0] * ACROSS[0] + v[1] * ALONG[0], v[0] * ACROSS[1] + v[1] * ALONG[1]];
 
 const Z = [0, 0, 1];
-const STEP = Math.PI / (RINGS + 1);                          // latitude between rings
+let STEP = Math.PI / (RINGS + 1);                            // latitude between rings
 const latOf = (k) => STEP * (k + 1) - Math.PI / 2;
-const restY = (k) => POLE[1] * Math.sin(latOf(k));           // a ring's height on screen at rest
+const restY = (k) => SPAN * Math.sin(latOf(k));              // a ring's place along the stack at rest
 
-// each ring's offset on screen (units) and how fast it's moving
-const rings = Array.from({ length: RINGS }, () => ({ x: 0, y: 0, vx: 0, vy: 0 }));
+// each ring's offset (units, in the stack's frame) and how fast it's moving
+let rings = Array.from({ length: RINGS }, () => ({ x: 0, y: 0, vx: 0, vy: 0 }));
 
 // where a ring is drawn (keepOrder holds it inside its stops)
 function shown(g) {
@@ -113,7 +137,7 @@ function shown(g) {
 // one ring's shape, written into the uniform block at offset o
 function ringShape(k, out, o) {
   const lat = latOf(k), r = Math.cos(lat);
-  const [ox, oy] = shown(rings[k]);
+  const [ox, oy] = toScreen(shown(rings[k]));
   // tip it to stay square to the stack where the stack bends sideways
   const a = Math.max(0, k - 1), b = Math.min(RINGS - 1, k + 1);
   const across = shown(rings[b])[0] - shown(rings[a])[0];
@@ -167,8 +191,10 @@ function previewCursor(t) {
 }
 
 function listen() {
-  addEventListener('pointermove', (e) => { pointer = [e.clientX, e.clientY]; });
-  addEventListener('pointerdown', (e) => { pointer = [e.clientX, e.clientY]; });
+  // (not while it's over the panel: dragging a slider shouldn't push the rings)
+  const at = (e) => { pointer = e.target.closest && e.target.closest('.panel') ? null : [e.clientX, e.clientY]; };
+  addEventListener('pointermove', at);
+  addEventListener('pointerdown', at);
   const lift = (e) => { if (e.pointerType !== 'mouse') pointer = null; };
   addEventListener('pointerup', lift);
   addEventListener('pointercancel', lift);
@@ -180,10 +206,11 @@ function listen() {
     const dir = KEYS[e.key];
     if (!dir || calm.matches) return;
     e.preventDefault();
+    const [jx, jy] = toStack(dir);
     rings.forEach((g, k) => {
       const w = 0.2 * Math.exp(-((restY(k) / ACCORDION.reach) ** 2));
-      g.x += dir[0] * w;
-      g.y += dir[1] * w;
+      g.x += jx * w;
+      g.y += jy * w;
       g.vx = g.vy = 0;
     });
     keepOrder();
@@ -197,12 +224,13 @@ function listen() {
 // cursor's side. Once it lets go, every plan goes home, and the delays send the rings off one after another,
 // outward from where it was
 let clock = 0, wasOn = false, focus = (RINGS - 1) / 2, calmness = 1;
-const plan = Array.from({ length: RINGS }, () => ({ x: 0, y: 0 }));
+let plan = Array.from({ length: RINGS }, () => ({ x: 0, y: 0 }));
+let push = [0, 0];             // the cursor's speed in the stack's frame (units a second)
 const history = [];            // the plans, frame by frame, for the delayed rings to read
 
 // which ring (as a fraction) is level with a height on screen
 const ringAt = (y) => {
-  const lat = Math.asin(Math.max(-1, Math.min(1, y / POLE[1])));
+  const lat = Math.asin(Math.max(-1, Math.min(1, y / SPAN)));
   return Math.max(0, Math.min(RINGS - 1, (lat + Math.PI / 2) / STEP - 1));
 };
 
@@ -236,7 +264,7 @@ function stepRings(dt, cursor) {
     if (on) {
       const dy = (cursor[1] - restY(k) - p.y) / A.reach;
       const pull = nearness * Math.exp(-dy * dy);
-      p.y += pull * A.carry * speed[1] * dt;
+      p.y += pull * A.carry * push[1] * dt;
       const dx = (cursor[1] - restY(k) - p.y) / A.bend;
       p.x = nearness * Math.exp(-dx * dx) * side;
     } else {
@@ -329,7 +357,8 @@ let scene, post, buffer, canvasEl;
 let last = 0;
 const block = new Float32Array(24 * 7 * 4);
 const bottomColour = linear(BOTTOM), topColour = linear(TOP), fringe = linear(GLOW.fringe);
-const ramp = SUNSET.ramp.flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));   // sRGB
+const toRamp = (list) => list.flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));   // sRGB
+let ramp = toRamp(SUNSET.ramp);
 
 function setup() {
   createCanvas(windowWidth, windowHeight, WEBGL);
@@ -375,7 +404,9 @@ function draw() {
   const ease = 1 - Math.exp(-dt * 30);
   speed[0] += (raw[0] - speed[0]) * ease;
   speed[1] += (raw[1] - speed[1]) * ease;
-  stepRings(dt, cursor);
+  if (VIEW.spin) { VIEW.turn = ((VIEW.turn + VIEW.spin * dt + 180) % 360 + 360) % 360 - 180; orient(); }
+  push = toStack(speed);
+  stepRings(dt, cursor && toStack(cursor));
   stepSunset(dt);
   render();
 }
@@ -407,7 +438,7 @@ function render() {
   set('uCell', cell);
   set('uFrame', frame % 100000);
   set('uDebug', num('debug', 0));
-  set('uSun', Math.max(tint, SUNSET.least));
+  set('uSun', SUNSET.mode === 'off' ? 0 : SUNSET.mode === 'always' ? 1 : Math.max(tint, SUNSET.least));
   set('uFlow', flow);
   set('uPeriod', SUNSET.period);
   set('uRamp', ramp);
@@ -444,6 +475,33 @@ function fitToChip() {
   }
   return ms;
 }
+
+// ---- for the panel (controls.js)
+function redrawIfStill() { if (scene && !isLooping()) redraw(); }
+window.latitude = {
+  VIEW, SUNSET, MAX_RINGS,
+  get rings() { return RINGS; },
+  setRings(n) {
+    n = clampRings(n);
+    if (n === RINGS) return;
+    RINGS = n;
+    STEP = Math.PI / (RINGS + 1);
+    rings = Array.from({ length: RINGS }, () => ({ x: 0, y: 0, vx: 0, vy: 0 }));
+    plan = Array.from({ length: RINGS }, () => ({ x: 0, y: 0 }));
+    history.length = 0;
+    focus = (RINGS - 1) / 2;
+    redrawIfStill();
+  },
+  setView(v) {
+    if ('tilt' in v) VIEW.tilt = Math.min(75, Math.max(-75, v.tilt));
+    if ('turn' in v) VIEW.turn = v.turn;
+    if ('spin' in v) VIEW.spin = v.spin;
+    orient();
+    redrawIfStill();
+  },
+  setRamp(list) { SUNSET.ramp = list.slice(); ramp = toRamp(list); redrawIfStill(); },
+  setSun(mode) { SUNSET.mode = mode; redrawIfStill(); },
+};
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
