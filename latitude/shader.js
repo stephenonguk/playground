@@ -53,7 +53,13 @@ uniform int uGreats;       // 0 when the longitude lines are off
 uniform int uShowRings;    // 0 when the rings are off (they still move, and the longitude lines bend with them)
 uniform float uBend;       // how far apart the rings' shifts are (units)
 uniform vec2 uShift[MAX_RINGS];   // how far each ring has moved from its place at rest (on screen)
-uniform int uSteps;        // how hard to look for the bent longitude lines: 1 when they barely bend, 3 when pushed
+#define MAX_SAMPLES 35     // a longitude line's outline: through the poles and (up to 16 of) the rings, round both sides
+uniform vec4 uSample[MAX_SAMPLES];   // cos and sin of the angle round the line there, and the rings' shift there
+uniform int uSamples;
+uniform int uPoleAt;       // the outline's north-pole sample (the far side mirrors the front about it)
+uniform float uPickScale;  // outline samples per ring
+uniform float uLean;       // how far (along the stack, on screen) a line can be from the ring centres at its latitude,
+                           // given the tilt, plus as far as the glow reaches
 uniform float uStep;       // latitude between rings
 uniform vec2 uPoleXY;      // the pole on screen (where a ring's centre sits, at rest, per unit of sin latitude)
 uniform vec2 uCenter;      // device px
@@ -152,12 +158,11 @@ vec2 shiftAt(float lat, out vec2 slope) {
   return p1 + 0.5 * (b + (c + d * u) * u) * u;
 }
 
-// a first guess at the latitude of the sphere at P: where P sits among the rings as they are now (by their
-// centres along the stack), not where they were at rest. Worked out once per pixel, for all the longitude lines
-float latGuess(vec2 P) {
+// a first guess at the latitude of the sphere at height h along the stack (on screen): where it sits among the
+// rings as they are now (by their centres), not where they were at rest. Worked out once per pixel
+float latAlong(float h) {
   float pole = max(length(uPoleXY), 1e-4);
   vec2 dir = uPoleXY / pole;
-  float h = dot(P, dir);
   float lo = dot(uRing[0].xy, dir);
   if (h <= lo) return asin(clamp((h - dot(ringShift(0), dir)) / pole, -1.0, 1.0));
   for (int k = 1; k < MAX_RINGS; k++) {
@@ -180,30 +185,64 @@ void onGreat(vec3 U, vec3 V, float t, out vec2 q, out vec2 dq) {
 }
 
 // signed distance to longitude pair g, bent with the rings: its point at angle t (latitude t on the front half,
-// 180 - t round the back) is where it sits at rest plus the rings' shift at that latitude. The first guess is the
-// nearest point at rest, slid back by the shift at the pixel's own height; then a few Gauss-Newton steps along the
-// real, bent line (lat0: latGuess at P). The distance is always to a real point on the line, so a step that hasn't settled can only
-// miss a little, never draw a line where there isn't one. Gives up early (returns big) if it's nowhere near.
+// 180 - t round the back) is where it sits at rest plus the rings' shift at that latitude. Where the rings bunch,
+// the line bends too sharply for any one guess to be safe, so the search starts from its outline: the line as
+// straight pieces through its crossings with the rings (worked out once a frame), nearest piece first. Then a
+// few steps along the real, smooth line. The distance is always to a real point on the line, so it can never
+// draw a line where there isn't one. Gives up early (returns big) if it's nowhere near (lat0: latAlong at P).
 // cs: cos and sin of t. n2: the normal on screen. T: the line's direction (3D). zc: its depth there.
-float greatSD(int g, vec2 P, float lat0, int steps, float near, out vec2 cs, out vec2 n2, out vec3 T, out float zc) {
+// close: nearer the outline than this, it might be on the line itself, so it's found exactly; further off, only
+// the glow needs it, and the outline's own distance does
+// lo, hi: the outline samples (front side) between which the line could be near P at all
+float greatSD(int g, vec2 P, float lat0, int lo, int hi, float near, float close,
+              out vec2 cs, out vec2 n2, out vec3 T, out float zc) {
   int i = g * 5;
   vec3 U = uGreat[i + 3].xyz, V = uGreat[i + 4].xyz;   // the circle at rest: U cos t + V sin t (V is the pole)
-  vec2 slope;
-  vec2 off = shiftAt(lat0, slope);
-  float sd = ellipseSD(uGreat[i], uGreat[i + 1], uGreat[i + 2], P - off, cs, n2);
   T = vec3(1.0, 0.0, 0.0);
   zc = 0.0;
-  if (abs(sd) > near) return sd;
-  // start from the first guess or from the same latitude round the other side (where the rings bunch, the
-  // guess can land on the wrong side), whichever is nearer, and walk from there
-  float t = atan(cs.y, cs.x);
-  vec2 Q, dQ, q2, dq2;
+  cs = vec2(1.0, 0.0);
+  n2 = vec2(1.0, 0.0);
+  if (uBend < 0.3) {   // (a quick check against the circle at rest, worth it only while the lines barely bend)
+    vec2 slope;
+    float sd = ellipseSD(uGreat[i], uGreat[i + 1], uGreat[i + 2], P - shiftAt(lat0, slope), cs, n2);
+    if (abs(sd) > near) return sd;
+  }
+
+  // the nearest piece of the outline, among the pieces level with P (front, then the same latitudes round the back)
+  float best = 1e9, bf = 0.0;
+  int bj = 1;
+  vec2 be = vec2(0.0, 1.0), br = vec2(1.0, 0.0);
+  for (int side = 0; side < 2; side++) {
+    int j0 = side == 0 ? lo + 1 : 2 * uPoleAt - hi + 1;
+    int j1 = side == 0 ? hi : 2 * uPoleAt - lo;
+    vec4 a = uSample[j0 - 1];
+    vec2 qa = U.xy * a.x + V.xy * a.y + a.zw;
+    for (int n = 0; n < MAX_SAMPLES; n++) {
+      int j = j0 + n;
+      if (j > j1) break;
+      vec4 b = uSample[j];
+      vec2 qb = U.xy * b.x + V.xy * b.y + b.zw;
+      vec2 e = qb - qa, w = P - qa;
+      float f = clamp(dot(w, e) / max(dot(e, e), 1e-9), 0.0, 1.0);
+      vec2 r = w - e * f;
+      float d = dot(r, r);
+      if (d < best) { best = d; bj = j; bf = f; be = e; br = r; }
+      qa = qb;
+    }
+  }
+  if (best > close * close) {     // only the glow will use it
+    n2 = normalize(vec2(be.y, -be.x));
+    return sqrt(best) * (dot(br, n2) < 0.0 ? -1.0 : 1.0);
+  }
+  vec4 a0 = uSample[bj - 1], b0 = uSample[bj];
+  float t0 = atan(a0.y, a0.x), dt = atan(b0.y, b0.x) - t0;
+  dt -= 6.2831853 * floor(dt / 6.2831853 + 0.5);
+  float t = t0 + dt * bf;
+
+  // then onto the smooth line
+  vec2 Q, dQ;
   onGreat(U, V, t, Q, dQ);
-  float t2 = t >= 0.0 ? 3.14159265 - t : -3.14159265 - t;
-  onGreat(U, V, t2, q2, dq2);
-  if (dot(P - q2, P - q2) < dot(P - Q, P - Q)) { t = t2; Q = q2; dQ = dq2; }
   for (int n = 0; n < 3; n++) {
-    if (n >= steps) break;
     t += clamp(dot(P - Q, dQ) / max(dot(dQ, dQ), 1e-6), -0.3, 0.3);
     onGreat(U, V, t, Q, dQ);
   }
@@ -300,13 +339,23 @@ void main() {
   float reach = 3.5 * uSigma.z + w;
   float gd[MAX_GREAT], gh[MAX_GREAT];
   vec2 gn[MAX_GREAT];
-  float lat0 = uGreats > 0 ? latGuess(P) : 0.0;
+  // where P sits among the rings, and so which latitudes a line could be at to come near it
+  float lat0 = 0.0;
+  int lo = 0, hi = 1;
+  if (uGreats > 0) {
+    vec2 dir = uPoleXY / max(length(uPoleXY), 1e-4);
+    float h = dot(P, dir);
+    lat0 = latAlong(h);
+    float fLo = (latAlong(h - uLean) + 1.5707963) / uStep - 1.0, fHi = (latAlong(h + uLean) + 1.5707963) / uStep - 1.0;
+    lo = clamp(int(floor(fLo * uPickScale)), 0, uPoleAt - 1);          // (one sample spare each side)
+    hi = clamp(int(ceil(fHi * uPickScale)) + 2, lo + 1, uPoleAt);
+  }
   for (int g = 0; g < MAX_GREAT; g++) {
     if (g >= uGreats) break;
     vec2 cs, n2;
     vec3 T;
     float zc;
-    float sd = greatSD(g, P, lat0, uSteps, reach + 2.0 * uSpray + uBend, cs, n2, T, zc);
+    float sd = greatSD(g, P, lat0, lo, hi, reach + 2.0 * uSpray + uBend, uRho + px + 0.04, cs, n2, T, zc);
     gd[g] = sd; gn[g] = n2; gh[g] = cs.y * 0.5 + 0.5;
     vec3 base = mix(uBottom, uTop, gh[g]);   // the rings' colours, by height
     tube(sd, T, n2, zc, mix(base, sun, uSun), px, z1, z2, a1, a2, c1, c2);

@@ -382,6 +382,8 @@ let last = 0;
 let block = new Float32Array(MAX_RINGS * 5 * 4);   // five vec4s a ring
 const greats = new Float32Array(MAX_LON / 2 * 5 * 4);   // and five a longitude pair
 let shifts = new Float32Array(MAX_RINGS * 2);           // how far each ring has moved from its place at rest
+const MAX_PICKS = 16;                                   // rings the longitude lines' outline goes through
+const samples = new Float32Array((2 * MAX_PICKS + 3) * 4);
 const bottomColour = linear(BOTTOM), topColour = linear(TOP), fringe = linear(GLOW.fringe);
 const toRamp = (list) => list.flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));   // sRGB
 let ramp = toRamp(SUNSET.ramp);
@@ -401,7 +403,7 @@ function setup() {
   }
   // as many rings as the chip has room for (five vec4s each, plus room for the rest of the uniforms)
   // (five vec4s a ring, and one more for its shift)
-  const room = Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40 - MAX_LON / 2 * 5) / 6);
+  const room = Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40 - MAX_LON / 2 * 5 - (2 * MAX_PICKS + 3)) / 6);
   if (room < MAX_RINGS) {
     MAX_RINGS = Math.max(16, room);
     block = new Float32Array(MAX_RINGS * 5 * 4);
@@ -465,19 +467,38 @@ function render() {
   set('uGreat', greats);
   set('uGreats', LINE.lonOn ? LINE.lon / 2 : 0);
   set('uShowRings', LINE.latOn ? 1 : 0);
-  // each ring's shift from its place at rest, for the longitude lines to follow; how far apart those are (a line
-  // can't be further than that from where the first guess puts it, so the shader skips it beyond that); and how
-  // sharply they change from ring to ring (gently, in the idle ripple: one step finds the line)
-  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, steep = 0;
+  // each ring's shift from its place at rest, for the longitude lines to follow, and how far apart those are (a
+  // line can't be further than that from where the first guess puts it, so the shader skips it beyond that)
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (let k = 0; k < RINGS; k++) {
     const sx = block[k * 20] - POLE[0] * Math.sin(latOf(k)), sy = block[k * 20 + 1] - POLE[1] * Math.sin(latOf(k));
     shifts[k * 2] = sx; shifts[k * 2 + 1] = sy;
     x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
-    if (k) steep = Math.max(steep, Math.hypot(sx - shifts[k * 2 - 2], sy - shifts[k * 2 - 1]) / STEP);
   }
   set('uShift', shifts);
   set('uBend', Math.hypot(x1 - x0, y1 - y0) + 0.02);
-  set('uSteps', steep < 0.12 ? 1 : 3);
+  // the longitude lines' outline, the same for every line but turned: through the south pole, up the front
+  // through (up to 16 of) the rings, over the north pole and back down round the far side
+  const picks = Math.min(RINGS, MAX_PICKS), lats = [-Math.PI / 2], shs = [[shifts[0], shifts[1]]];
+  for (let i = 0; i < picks; i++) {
+    const k = Math.round(i * (RINGS - 1) / (picks - 1));
+    lats.push(latOf(k)); shs.push([shifts[k * 2], shifts[k * 2 + 1]]);
+  }
+  lats.push(Math.PI / 2); shs.push([shifts[(RINGS - 1) * 2], shifts[(RINGS - 1) * 2 + 1]]);
+  let n = 0;
+  const put = (t, [sx, sy]) => { samples.set([Math.cos(t), Math.sin(t), sx, sy], n * 4); n++; };
+  lats.forEach((lat, j) => put(lat, shs[j]));
+  for (let j = lats.length - 2; j >= 0; j--) put(Math.PI - lats[j], shs[j]);
+  set('uSample', samples);
+  set('uSamples', n);
+  set('uPoleAt', picks + 1);
+  set('uPickScale', (picks - 1) / (RINGS - 1));
+  // a point on a longitude line sits off its latitude's ring centre, along the stack, by at most this (the tilt
+  // shows the circle's width that way), plus the glow's reach
+  const dir = [POLE[0] / Math.hypot(POLE[0], POLE[1]), POLE[1] / Math.hypot(POLE[0], POLE[1])];
+  const lean = Math.hypot(AXIS1[0] * dir[0] + AXIS1[1] * dir[1], AXIS2[0] * dir[0] + AXIS2[1] * dir[1]);
+  const rho = THICK * LINE.stroke / 2, sigma = GLOW.blurs[2][0] * GLOW.sigma / REF;
+  set('uLean', lean + 3.5 * sigma + 2 * rho + 2 * GLOW.spray / REF + 0.02);
   set('uStep', STEP);
   set('uPoleXY', [POLE[0], POLE[1]]);
   set('uCenter', [w / 2, h / 2]);
