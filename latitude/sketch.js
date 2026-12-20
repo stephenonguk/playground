@@ -1,7 +1,8 @@
 // Latitude: a sphere made only of stacked latitude rings, white on black with a heat-map glow.
 // Move across it and the stack works like an accordion: push down (or up) and the rings level with the
 // cursor are carried along, shoving the ones ahead so the stack bunches that way and spreads behind, and it
-// stays like that while the cursor is on the sphere; sideways, the rings level with it slide toward its side.
+// stays like that while the cursor is on the sphere; sideways, the rings around it follow it across, so the
+// stack bends after the cursor.
 // Move off and the rings go home one after another, outward from where it left. It moves fluidly but never
 // bounces: every ring glides after where it's being pushed (critically damped), and each one hears about a push
 // a moment after the ring before it, outward from the cursor, so the moves overlap down the stack. Left alone,
@@ -42,14 +43,15 @@ const GLOW = {
 // about it a little later, so the moves overlap down the stack. The rings stay level
 const ACCORDION = {
   carry: num('carry', 0.72),    // up and down: the rings level with the cursor are pushed this share of its travel (they slip)
-  slide: num('slide', 0.38),    // sideways: how far the rings level with the cursor slide toward its side (units)
+  slide: num('slide', 0.6),     // sideways: the rings level with the cursor follow it across at this share of where it is
+  bend: num('bend', 0.7),       // how far up and down the stack that's felt (units): wider than the push, so the stack bends
   gap: num('gap', 0.032),       // how close two rings can bunch (units; the tube is 0.014 thick)
   end: num('end', 0.16),        // how far the end rings can be pushed past their places (units)
   reach: num('reach', 0.42),    // how far up and down the stack the cursor is felt (units)
   hz: num('hz', 1.0),           // how quickly a ring catches up with where it's pushed (lower = slower, more glide)
   stagger: num('stagger', 0.025), // seconds between one ring moving and the next, outward from the cursor
   lean: num('lean', 0),         // rings stay level (the springy version tipped them: try ?lean=0.45)
-  most: 0.5,                    // the furthest a ring can go sideways (units)
+  most: 0.85,                   // the furthest a ring can go sideways (units)
 };
 
 // ---- left alone, a slow ripple runs up the stack (and a slower sway across), so it's never quite still
@@ -229,13 +231,14 @@ function stepRings(dt, cursor) {
 
   // the plan
   const nearness = near * near * (3 - 2 * near);
-  const side = cursor ? Math.max(-1, Math.min(1, cursor[0])) * A.slide : 0;
+  const side = cursor ? Math.max(-1.3, Math.min(1.3, cursor[0])) * A.slide : 0;
   plan.forEach((p, k) => {
     if (on) {
       const dy = (cursor[1] - restY(k) - p.y) / A.reach;
       const pull = nearness * Math.exp(-dy * dy);
       p.y += pull * A.carry * speed[1] * dt;
-      p.x = pull * side;
+      const dx = (cursor[1] - restY(k) - p.y) / A.bend;
+      p.x = nearness * Math.exp(-dx * dx) * side;
     } else {
       p.x = 0;
       p.y = 0;

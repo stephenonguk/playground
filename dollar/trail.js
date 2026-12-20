@@ -48,7 +48,7 @@ const TRAIL = {
 };
 
 const FOLLOW = num('follow', 32);   // how quickly the $ catches the pointer (per second; no overshoot)
-const DRIFT = num('drift', 0.3);    // let go and it carries on, slowing to about a third every this many seconds
+const DRIFT = num('drift', 0.18);   // let go and it carries on, slowing to about a third every this many seconds
 
 const note = document.getElementById('note');
 const fail = (msg) => { note.textContent = msg; note.hidden = false; };
