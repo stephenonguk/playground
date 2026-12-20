@@ -38,6 +38,12 @@
     .row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 10px; }
     .row output, .row .mono { font: 11px var(--mono); letter-spacing: 0.04em; color: var(--hushed-reverse); }
     .row > :last-child { grid-column: 1 / -1; }
+    .row.switch { align-items: center; }
+    .row.switch > :last-child { grid-column: auto; }
+    .seg.pair { grid-template-columns: repeat(2, 52px); }
+    .seg.pair button { height: 26px; font-size: 12px; }
+    .row.dim { opacity: 0.4; }
+    .panel-body { max-height: calc(100dvh - 100px); overflow: auto; }
     .rule { height: 1px; background: #3D3B37; }
 
     .panel input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; margin: 0; background: none; cursor: pointer; }
@@ -80,8 +86,24 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="arrow" d="M6 15l6-6 6 6"/></svg>
     </button>
     <div class="panel-body" id="panel-body">
-      <label class="row"><span>Rings</span><output for="rings"></output>
+      <div class="row switch"><span>Latitude</span>
+        <div class="seg pair" role="group" aria-label="Latitude rings">
+          <button type="button" data-show="lat" data-on="1">On</button>
+          <button type="button" data-show="lat" data-on="0">Off</button>
+        </div>
+      </div>
+      <label class="row" data-part="lat"><span>Rings</span><output for="rings"></output>
         <input type="range" id="rings" name="rings" min="2" max="48" step="1"></label>
+      <div class="rule"></div>
+      <div class="row switch"><span>Longitude</span>
+        <div class="seg pair" role="group" aria-label="Longitude lines">
+          <button type="button" data-show="lon" data-on="1">On</button>
+          <button type="button" data-show="lon" data-on="0">Off</button>
+        </div>
+      </div>
+      <label class="row" data-part="lon"><span>Lines</span><output for="lon"></output>
+        <input type="range" id="lon" name="lon" min="2" max="24" step="2"></label>
+      <div class="rule"></div>
       <label class="row"><span>Stroke</span><output for="stroke"></output>
         <input type="range" id="stroke" name="stroke" min="0" max="100" step="1"></label>
       <div class="rule"></div>
@@ -114,8 +136,8 @@
   </section>
   <p id="note" hidden></p>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
-  <script src="shader.js?v=6"></script>
-  <script src="sketch.js?v=13"></script>
-  <script src="controls.js?v=2"></script>
+  <script src="shader.js?v=16"></script>
+  <script src="sketch.js?v=15"></script>
+  <script src="controls.js?v=3"></script>
 </body>
 </html>

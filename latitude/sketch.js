@@ -1,4 +1,5 @@
-// Latitude: a sphere made only of stacked latitude rings, white on black with a heat-map glow.
+// Latitude: a sphere made of stacked latitude rings (and, if you like, longitude lines), white on black with a
+// heat-map glow. The longitude lines bend with the rings: each point on one moves as the rings at its latitude do.
 // Move across it and the stack works like an accordion: push down (or up) and the rings level with the
 // cursor are carried along, shoving the ones ahead so the stack bunches that way and spreads behind, and it
 // stays like that while the cursor is on the sphere; sideways, the rings around it follow it across, so the
@@ -24,7 +25,14 @@ const clampRings = (n) => Math.round(Math.min(MAX_RINGS, Math.max(2, n)));
 let RINGS = clampRings(num('rings', 16));   // try ?rings=21 (or the panel)
 const THICK = 0.014;          // tube diameter at stroke 1; the sphere's radius is 1
 const clampStroke = (v) => Math.min(4, Math.max(0.25, v));
-const LINE = { stroke: clampStroke(num('stroke', 1)) };   // the stroke width, as a multiple of the Blender tube
+const MAX_LON = 24;            // longitude lines go in pairs (each pair is one great circle through the poles)
+const clampLon = (n) => Math.min(MAX_LON, Math.max(0, 2 * Math.round(n / 2)));
+const LINE = {
+  stroke: clampStroke(num('stroke', 1)),   // the stroke width, as a multiple of the Blender tube
+  lon: Math.max(2, clampLon(num('lon', 12))),   // how many longitude lines (12: one every 30°, like a globe)
+  latOn: params.get('latitude') !== 'off',      // ?latitude=off hides the rings (they still move: the lines bend with them)
+  lonOn: params.get('longitude') !== 'off',     // ?longitude=off hides the longitude lines
+};
 // the rotation: tilt is how far the top leans toward you (the Blender camera looked down 17°), rotation turns it
 // round the vertical, and spin keeps turning it (degrees a second). Rings are circles, so turning it round its
 // own pole would change nothing: these are the turns you can see
@@ -148,7 +156,12 @@ function ringShape(k, out, o) {
   const C = add(mul(POLE, Math.sin(lat)), [ox, oy, 0]);
   const U = mul(e1, r), V = mul(cross(n, e1), r);
 
-  // its outline on screen: an ellipse, put into its own axes
+  ellipseInto(C, U, V, out, o);
+}
+
+// a circle in 3D (centre C, point = C + U cos + V sin) as its ellipse on screen, written into a uniform block:
+// centre and semi-axes, the ellipse's own axes, how its angle maps back to the circle's, then U and V themselves
+function ellipseInto(C, U, V, out, o) {
   const pp = U[0] * U[0] + U[1] * U[1], qq = U[0] * V[0] + U[1] * V[1], ss = V[0] * V[0] + V[1] * V[1];
   const half = (pp + ss) / 2, disc = Math.sqrt(Math.max(0, half * half - (pp * ss - qq * qq)));
   const l1 = half + disc, l2 = Math.max(0, half - disc);
@@ -167,6 +180,13 @@ function ringShape(k, out, o) {
     U[0], U[1], U[2], C[2],
     V[0], V[1], V[2], 0,
   ], o);
+}
+
+// longitude pair g: the great circle through the poles at longitude g * 180° / pairs, at rest (the shader bends it)
+function greatShape(g, pairs, out, o) {
+  const phi = Math.PI * g / pairs;
+  const E = add(mul(AXIS1, Math.cos(phi)), mul(AXIS2, Math.sin(phi)));   // same angle as round the rings
+  ellipseInto([0, 0, 0], E, POLE, out, o);
 }
 
 // ---- the cursor
@@ -360,6 +380,8 @@ function stepSunset(dt) {
 let scene, post, buffer, canvasEl;
 let last = 0;
 let block = new Float32Array(MAX_RINGS * 5 * 4);   // five vec4s a ring
+const greats = new Float32Array(MAX_LON / 2 * 5 * 4);   // and five a longitude pair
+let shifts = new Float32Array(MAX_RINGS * 2);           // how far each ring has moved from its place at rest
 const bottomColour = linear(BOTTOM), topColour = linear(TOP), fringe = linear(GLOW.fringe);
 const toRamp = (list) => list.flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));   // sRGB
 let ramp = toRamp(SUNSET.ramp);
@@ -378,19 +400,22 @@ function setup() {
     return;
   }
   // as many rings as the chip has room for (five vec4s each, plus room for the rest of the uniforms)
-  const room = Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40) / 5);
+  // (five vec4s a ring, and one more for its shift)
+  const room = Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40 - MAX_LON / 2 * 5) / 6);
   if (room < MAX_RINGS) {
     MAX_RINGS = Math.max(16, room);
     block = new Float32Array(MAX_RINGS * 5 * 4);
+    shifts = new Float32Array(MAX_RINGS * 2);
     if (RINGS > MAX_RINGS) window.latitude.setRings(MAX_RINGS);
   }
-  scene = createShader(VERT, SCENE.replace(/#define MAX_RINGS \d+/, '#define MAX_RINGS ' + MAX_RINGS));
+  scene = createShader(VERT, SCENE.replace(/#define MAX_RINGS \d+/, '#define MAX_RINGS ' + MAX_RINGS)
+    .replace(/#define MAX_GREAT \d+/, '#define MAX_GREAT ' + MAX_LON / 2));
   post = createShader(VERT, POST);
   buffer = createFramebuffer({ antialias: false, depth: false });
   noStroke();
   canvasEl.tabIndex = 0;
   canvasEl.setAttribute('role', 'img');
-  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. It ripples gently on its own. Push down or up across it and the stack bunches like an accordion and stays until you move off, then the rings glide home one after another; a pink to yellow sunset flows through it while it moves. The arrow keys jog it too.');
+  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings and longitude lines. It ripples gently on its own. Push down or up across it and the stack bunches like an accordion and stays until you move off, then the rings glide home one after another; a pink to yellow sunset flows through it while it moves. The arrow keys jog it too.');
   fitToChip();
   if (!PREVIEW) listen();
 }
@@ -424,6 +449,8 @@ function draw() {
 
 function render() {
   for (let k = 0; k < RINGS; k++) ringShape(k, block, k * 20);
+  const pairs = LINE.lon / 2;
+  for (let g = 0; g < pairs; g++) greatShape(g, pairs, greats, g * 20);
   const d = pixelDensity(), w = width * d, h = height * d;
   const perUnit = Math.min(w, h) / FIT, scale = perUnit / REF;
   const frame = calm.matches ? 0 : Math.floor(performance.now() / 1000 * 24);   // grain moves at 24 fps
@@ -435,6 +462,24 @@ function render() {
   const set = (k, v) => scene.setUniform(k, v);
   set('uRing', block);
   set('uRings', RINGS);
+  set('uGreat', greats);
+  set('uGreats', LINE.lonOn ? LINE.lon / 2 : 0);
+  set('uShowRings', LINE.latOn ? 1 : 0);
+  // each ring's shift from its place at rest, for the longitude lines to follow; how far apart those are (a line
+  // can't be further than that from where the first guess puts it, so the shader skips it beyond that); and how
+  // sharply they change from ring to ring (gently, in the idle ripple: one step finds the line)
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, steep = 0;
+  for (let k = 0; k < RINGS; k++) {
+    const sx = block[k * 20] - POLE[0] * Math.sin(latOf(k)), sy = block[k * 20 + 1] - POLE[1] * Math.sin(latOf(k));
+    shifts[k * 2] = sx; shifts[k * 2 + 1] = sy;
+    x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+    if (k) steep = Math.max(steep, Math.hypot(sx - shifts[k * 2 - 2], sy - shifts[k * 2 - 1]) / STEP);
+  }
+  set('uShift', shifts);
+  set('uBend', Math.hypot(x1 - x0, y1 - y0) + 0.02);
+  set('uSteps', steep < 0.12 ? 1 : 3);
+  set('uStep', STEP);
+  set('uPoleXY', [POLE[0], POLE[1]]);
   set('uCenter', [w / 2, h / 2]);
   set('uPx', perUnit);
   set('uRho', THICK * LINE.stroke / 2);
@@ -494,6 +539,13 @@ window.latitude = {
   get MAX_RINGS() { return MAX_RINGS; },
   get rings() { return RINGS; },
   setStroke(v) { LINE.stroke = clampStroke(v); redrawIfStill(); },
+  setLongitude(n) { LINE.lon = Math.max(2, clampLon(n)); redrawIfStill(); },
+  setShow({ lat, lon } = {}) {
+    if (lat !== undefined) LINE.latOn = !!lat;
+    if (lon !== undefined) LINE.lonOn = !!lon;
+    redrawIfStill();
+  },
+  MAX_LON,
   setRings(n) {
     n = clampRings(n);
     if (n === RINGS) return;
