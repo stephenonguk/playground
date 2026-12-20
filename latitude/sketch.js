@@ -2,8 +2,10 @@
 // Move across it and the stack works like an accordion: push down (or up) and the rings level with the
 // cursor are carried along, shoving the ones ahead so the stack bunches that way and spreads behind, and it
 // stays like that while the cursor is on the sphere; sideways, the rings level with it slide toward its side.
-// Move off and the rings go home one after another, outward from where it left. It all moves like a machine:
-// driven at a set speed, braked to a dead stop, no springs or bounce, rings always level.
+// Move off and the rings go home one after another, outward from where it left. It moves fluidly but never
+// bounces: every ring glides after where it's being pushed (critically damped), and each one hears about a push
+// a moment after the ring before it, outward from the cursor, so the moves overlap down the stack. Left alone,
+// a slow ripple runs up the stack, so it's never quite still. Rings always level.
 // While it moves, a sunset (pink at the top through to yellow at the bottom) flows through the rings, carried up
 // or down with them, and drains back to white as they settle.
 // The look is in shader.js. Motion is all here.
@@ -35,20 +37,31 @@ const GLOW = {
   fringe: '#5570FF',
 };
 
-// ---- the accordion, run like a machine: no springs, no bounce. Every move is driven like a motor (up to a
-// top speed, then braking at a fixed rate so it stops dead on its mark), and the rings stay level
+// ---- the accordion: fluid, never bouncy. The cursor moves where each ring is headed; the ring glides after it
+// (a critically damped follow: it eases in and settles, no overshoot), and rings further from the cursor hear
+// about it a little later, so the moves overlap down the stack. The rings stay level
 const ACCORDION = {
-  carry: num('carry', 0.6),     // up and down: the rings level with the cursor move at this share of its speed (they slip)
-  bite: 30,                     // how fast a ring takes up a new speed, or stops dead (per second)
-  slide: num('slide', 0.28),    // sideways: how far the rings level with the cursor slide toward its side (units)
-  gap: num('gap', 0.036),       // how close two rings can bunch (units; the tube is 0.014 thick)
-  end: 0.1,                     // how far the end rings can be pushed past their places (units)
-  reach: 0.42,                  // how far up and down the stack the cursor is felt (units)
-  speed: num('speed', 2.2),     // the motor: top speed (units a second)
-  accel: num('accel', 14),      // and how hard it speeds up and brakes (units a second, per second)
-  stagger: num('stagger', 0.035), // seconds between rings setting off home, outward from where the cursor let go
+  carry: num('carry', 0.72),    // up and down: the rings level with the cursor are pushed this share of its travel (they slip)
+  slide: num('slide', 0.38),    // sideways: how far the rings level with the cursor slide toward its side (units)
+  gap: num('gap', 0.032),       // how close two rings can bunch (units; the tube is 0.014 thick)
+  end: num('end', 0.16),        // how far the end rings can be pushed past their places (units)
+  reach: num('reach', 0.42),    // how far up and down the stack the cursor is felt (units)
+  hz: num('hz', 1.0),           // how quickly a ring catches up with where it's pushed (lower = slower, more glide)
+  stagger: num('stagger', 0.025), // seconds between one ring moving and the next, outward from the cursor
   lean: num('lean', 0),         // rings stay level (the springy version tipped them: try ?lean=0.45)
-  most: 0.4,                    // the furthest a ring can go sideways: a hard stop (units)
+  most: 0.5,                    // the furthest a ring can go sideways (units)
+};
+
+// ---- left alone, a slow ripple runs up the stack (and a slower sway across), so it's never quite still
+const AMBIENT = {
+  amount: num('ambient', 1),    // ?ambient=0 turns it off
+  lift: 0.022,                  // up and down (units; neighbouring rings sit about 0.18 apart at the middle)
+  sway: 0.014,                  // side to side
+  period: 4.2,                  // seconds for one ripple
+  swayPeriod: 6.7,
+  wave: 0.45,                   // radians between neighbouring rings: the ripple travels up the stack
+  busy: 0.3,                    // how much of it carries on while you're pushing the stack
+  fade: 0.8,                    // seconds to ease in or out
 };
 
 // ---- the sunset that flows through the rings while the stack moves
@@ -159,7 +172,7 @@ function listen() {
   addEventListener('pointercancel', lift);
   document.documentElement.addEventListener('pointerleave', () => { pointer = null; });
   addEventListener('blur', () => { pointer = null; });
-  // arrow keys jog the middle of the stack that way; the motor brings it straight back
+  // arrow keys jog the middle of the stack that way; it glides straight back
   const KEYS = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
   canvasEl.addEventListener('keydown', (e) => {
     const dir = KEYS[e.key];
@@ -175,81 +188,114 @@ function listen() {
   });
 }
 
-// ---- the machine. While the cursor is on the sphere: up and down it carries the rings level with it and the
-// rest stop dead, so the stack stays as it's left; sideways those rings are driven toward the cursor's side.
-// Once it lets go, the rings set off home one after another, outward from where it was, each driven home
-// flat out and braked to a dead stop on its place
-let clock = 0, wasOn = false, lastY = 0;
-const releaseAt = new Array(RINGS).fill(0);
+// ---- the motion. Each ring has a plan (where the cursor has pushed it) and follows its plan as it was a moment
+// ago: the ring nearest the cursor straight away, each ring further off one stagger later. While the cursor is on
+// the sphere, moving up or down pushes the plan of the rings level with it, shoving the ones ahead so the stack
+// bunches that way, and it stays like that while the cursor is on; sideways, those rings are planned toward the
+// cursor's side. Once it lets go, every plan goes home, and the delays send the rings off one after another,
+// outward from where it was
+let clock = 0, wasOn = false, focus = (RINGS - 1) / 2, calmness = 1;
+const plan = Array.from({ length: RINGS }, () => ({ x: 0, y: 0 }));
+const history = [];            // the plans, frame by frame, for the delayed rings to read
 
-// one axis of one ring, driven toward `to` like a motor: speed up at a fixed rate to the top speed, then brake
-// just in time to stop on the mark (planned at 80% of the braking it has, so it never overshoots)
-function drive(g, ax, to, h) {
-  const A = ACCORDION, v = 'v' + ax, d = to - g[ax];
-  if (Math.abs(d) < 2e-4 && Math.abs(g[v]) < 0.05) { g[ax] = to; g[v] = 0; return; }   // on the mark: stop
-  const want = Math.sign(d) * Math.min(A.speed, Math.sqrt(1.6 * A.accel * Math.abs(d)));
-  g[v] += Math.max(-A.accel * h, Math.min(A.accel * h, want - g[v]));
+// which ring (as a fraction) is level with a height on screen
+const ringAt = (y) => {
+  const lat = Math.asin(Math.max(-1, Math.min(1, y / POLE[1])));
+  return Math.max(0, Math.min(RINGS - 1, (lat + Math.PI / 2) / STEP - 1));
+};
+
+// the plan for ring k as it was `ago` seconds back
+function planned(k, ago) {
+  const t = clock - ago;
+  for (let i = history.length - 1; i > 0; i--) {
+    const b = history[i], a = history[i - 1];
+    if (a.t <= t) {
+      const f = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 1;
+      return [a.x[k] + (b.x[k] - a.x[k]) * f, a.y[k] + (b.y[k] - a.y[k]) * f];
+    }
+  }
+  const h = history[0];
+  return h ? [h.x[k], h.y[k]] : [0, 0];
 }
 
 function stepRings(dt, cursor) {
-  const A = ACCORDION;
+  const A = ACCORDION, M = AMBIENT;
   clock += dt;
   const off = cursor ? Math.hypot(cursor[0], cursor[1]) : 9;
   const near = Math.max(0, Math.min(1, (1.7 - off) / 0.65));
   const on = off < 1.25;
-  if (on) lastY = cursor[1];
-  if (wasOn && !on) {
-    // let go: the ring nearest where the cursor was goes first, then outward from it
-    let first = 0;
-    rings.forEach((g, k) => {
-      if (Math.abs(restY(k) + g.y - lastY) < Math.abs(restY(first) + rings[first].y - lastY)) first = k;
-    });
-    rings.forEach((g, k) => { releaseAt[k] = clock + A.stagger * Math.abs(k - first); });
-  }
+  if (on) focus += (ringAt(cursor[1]) - focus) * (1 - Math.exp(-dt * 12));
   wasOn = on;
-  const pullOf = (k, g) => {
-    if (!cursor) return 0;
-    const dy = (cursor[1] - restY(k) - g.y) / A.reach;
-    return near * near * (3 - 2 * near) * Math.exp(-dy * dy);
-  };
+
+  // the plan
+  const nearness = near * near * (3 - 2 * near);
   const side = cursor ? Math.max(-1, Math.min(1, cursor[0])) * A.slide : 0;
+  plan.forEach((p, k) => {
+    if (on) {
+      const dy = (cursor[1] - restY(k) - p.y) / A.reach;
+      const pull = nearness * Math.exp(-dy * dy);
+      p.y += pull * A.carry * speed[1] * dt;
+      p.x = pull * side;
+    } else {
+      p.x = 0;
+      p.y = 0;
+    }
+  });
+  orderPlan();
+  history.push({ t: clock, x: plan.map((p) => p.x), y: plan.map((p) => p.y) });
+  const keep = clock - (RINGS * A.stagger + 0.2);
+  while (history.length > 2 && history[1].t < keep) history.shift();
+
+  // the ripple: full when it's left alone, mostly settled while it's being pushed
+  calmness += ((on ? M.busy : 1) - calmness) * (1 - Math.exp(-dt / M.fade));
+  const amb = M.amount * calmness;
+
+  // each ring glides after its (delayed) plan: critically damped, so it eases in and never overshoots
+  const w = 2 * Math.PI * A.hz;
+  const goal = rings.map((g, k) => {
+    const [x, y] = planned(k, A.stagger * Math.abs(k - focus));
+    const ph = 2 * Math.PI * clock / M.period - k * M.wave;
+    const sw = 2 * Math.PI * clock / M.swayPeriod - k * M.wave * 0.6;
+    return [x + amb * M.sway * Math.sin(sw), y + amb * M.lift * Math.sin(ph)];
+  });
   const steps = 8, h = dt / steps;
   for (let i = 0; i < steps; i++) {
     rings.forEach((g, k) => {
-      const pull = pullOf(k, g);
-      const bite = 1 - Math.exp(-A.bite * h);
-      if (on) {
-        drive(g, 'x', pull * side, h);
-        g.vy += (pull * A.carry * speed[1] - g.vy) * bite;   // carried while the cursor moves, dead still when it stops
-      } else if (clock < releaseAt[k]) {
-        g.vx -= g.vx * bite;                                 // waiting its turn
-        g.vy -= g.vy * bite;
-      } else {
-        drive(g, 'x', 0, h);
-        drive(g, 'y', 0, h);
-      }
+      g.vx += (w * w * (goal[k][0] - g.x) - 2 * w * g.vx) * h;
+      g.vy += (w * w * (goal[k][1] - g.y) - 2 * w * g.vy) * h;
+      g.x += g.vx * h;
+      g.y += g.vy * h;
     });
-    for (const g of rings) { g.x += g.vx * h; g.y += g.vy * h; }
     keepOrder();
   }
 }
 
-// rings bunch but never pass each other, and the end rings only go a little past their places, so pushing
-// down piles the stack up at the bottom (and pushing up, at the top)
-function keepOrder() {
+// the plan bunches but never passes, and the end rings only go so far past their places, so pushing down
+// piles the stack up at the bottom (and pushing up, at the top)
+function orderPlan() {
   const A = ACCORDION, top = RINGS - 1;
   for (let it = 0; it < 3; it++) {
     for (let k = 1; k < RINGS; k++) {
-      const a = rings[k - 1], b = rings[k];
+      const a = plan[k - 1], b = plan[k];
       const over = restY(k - 1) + a.y + A.gap - (restY(k) + b.y);
-      if (over > 0) {
-        a.y -= over / 2;
-        b.y += over / 2;
-        if (a.vy > b.vy) a.vy = b.vy = (a.vy + b.vy) / 2;
-      }
+      if (over > 0) { a.y -= over / 2; b.y += over / 2; }
     }
-    if (rings[0].y < -A.end) { rings[0].y = -A.end; rings[0].vy = Math.max(0, rings[0].vy); }
-    if (rings[top].y > A.end) { rings[top].y = A.end; rings[top].vy = Math.min(0, rings[top].vy); }
+    plan[0].y = Math.max(plan[0].y, -A.end);
+    plan[top].y = Math.min(plan[top].y, A.end);
+  }
+}
+
+// the rings themselves never pass each other either (they follow their plans a little apart in time)
+function keepOrder() {
+  const A = ACCORDION;
+  for (let k = 1; k < RINGS; k++) {
+    const a = rings[k - 1], b = rings[k];
+    const over = restY(k - 1) + a.y + A.gap * 0.6 - (restY(k) + b.y);
+    if (over > 0) {
+      a.y -= over / 2;
+      b.y += over / 2;
+      if (a.vy > b.vy) a.vy = b.vy = (a.vy + b.vy) / 2;
+    }
   }
   for (const g of rings) {     // sideways stops
     if (Math.abs(g.x) > A.most) { g.x = Math.sign(g.x) * A.most; g.vx = 0; }
@@ -265,7 +311,7 @@ function stepSunset(dt) {
   for (const g of rings) { moving += Math.hypot(g.vx, g.vy); vy += g.vy; }
   moving /= RINGS;
   vy /= RINGS;
-  const want = Math.min(1, moving / S.full);
+  const want = Math.min(1, Math.max(0, moving - 0.06) / S.full);   // (the ambient ripple alone stays white)
   tint += (want - tint) * (1 - Math.exp(-dt / (want > tint ? S.rise : S.fade)));
   if (Math.abs(vy) > 0.05) flowDir = Math.sign(vy);
   flow += (vy * S.carry + flowDir * S.drift * tint) * dt;
@@ -301,7 +347,7 @@ function setup() {
   noStroke();
   canvasEl.tabIndex = 0;
   canvasEl.setAttribute('role', 'img');
-  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. Push down or up across it and the stack bunches like an accordion and stays until you move off, then the rings drive home one after another; a pink to yellow sunset flows through it while it moves. The arrow keys jog it too.');
+  canvasEl.setAttribute('aria-label', 'A sphere of glowing white latitude rings. It ripples gently on its own. Push down or up across it and the stack bunches like an accordion and stays until you move off, then the rings glide home one after another; a pink to yellow sunset flows through it while it moves. The arrow keys jog it too.');
   fitToChip();
   if (!PREVIEW) listen();
 }
