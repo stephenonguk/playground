@@ -29,7 +29,7 @@
     bg: '#E4F222', fill: '#FFFFFF', line: '#000000', mine: '#000000',   // ground: Ramp Solar (the reel's green was #43F78F)
     size: 0.7,        // × the base cursor length (6% of a screen unit, 30 to 90 px; the reel's were 9.9%)
     amount: 0.28,   // how much of the screen the ball covers when it's full (the reel's was 0.4)
-    grow: 1.8,      // seconds to grow to full
+    grow: 3.5,      // seconds to grow to full
     blast: 0.65,       // × 2 screen units a second out from the click
     gravity: 1.2,     // × 9 screen units a second²
     bounce: 0.06,   // off the walls, floor and ceiling
