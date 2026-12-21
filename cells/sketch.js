@@ -7,6 +7,9 @@ const GROUND = '#04050F';                 // near-black navy
 const COOL = '#2414D2', MID = '#A512E6', WARM = '#F414C4', HOT = '#FF3A98';
 const SHADE = 'rgba(5, 4, 34, ';          // what the forms fall away into at their edges
 const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or pink (+)
+const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
+const DIM = 0.5;                          // how far the farthest cells sink into the dark, 0 to 1
+const SHADOW = 0.85;                      // strength of the shadow a near cell casts on the ones behind
 const ROUGH = 0.3;                        // rough clay surface on the cells, 0 to 1
 const GRAIN = 0.14;                       // film grain over everything, 0 to 1
 const SHINE = 0.22;      // strength of the soft highlight on the pink side, 0 to 1
@@ -83,7 +86,7 @@ function makeCell(pts, goal, vx = 0, vy = 0) {
     p: pts.map(q => ({ x: q.x, y: q.y })),
     rest: pts.map(q => ({ x: q.x - c.x, y: q.y - c.y })),
     goal, vx, vy, jx: 0, jy: 0,
-    tone: 0, heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
+    tone: 0, z: random(), heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
   };
 }
 
@@ -208,6 +211,7 @@ function divide(c, cut, out) {
     piece.tone = c.tone;                       // pieces keep their parent's tone
     // its own shape to settle into: an oval part and a three-sided part, each turned at random
     piece.form = { oval: random(0.3, 1) * ODD, ovalTurn: random(TWO_PI), tri: random(0, 0.5) * ODD, triTurn: random(TWO_PI) };
+    piece.z = constrain(c.z + random(-0.3, 0.3), 0, 1);   // near its parent's depth, not on it
     piece.heal = 1;
     piece.pop = 1;
     piece.born = true;                         // its own pulse passes it by
@@ -470,12 +474,21 @@ function draw() {
   paint();
 }
 
+// how near a cell is, 0 far to 1 near: its own depth, bobbing slowly
+function depth(c) {
+  return constrain(c.z + 0.12 * Math.sin(clock * 0.5 + c.seed), 0, 1);
+}
+
 function paint() {
   background(GROUND);
   const g = drawingContext, lx = 0.76, ly = 0.65;      // the way the pink light travels from
-  for (const c of cells) {
-    // drawn a little softer than the physics outline, so no corner ever shows
-    const p = rounded(c.p, 2), n = p.length, shape = new Path2D();
+  // far cells first, so near ones lap over them
+  for (const c of [...cells].sort((a, b) => depth(a) - depth(b))) {
+    // drawn a little softer than the physics outline, so no corner ever shows, and
+    // bigger the nearer it is: the physics keeps cells apart, the drawing lets them overlap
+    const z = depth(c), at = centroid(c.p), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
+    const p = rounded(c.p, 2).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big }));
+    const n = p.length, shape = new Path2D();
     shape.moveTo((p[n - 1].x + p[0].x) / 2, (p[n - 1].y + p[0].y) / 2);
     for (let i = 0; i < n; i++) {
       const b = p[(i + 1) % n];
@@ -485,10 +498,12 @@ function paint() {
     let x = 0, y = 0;
     for (const q of p) { x += q.x; y += q.y; }
     x /= n; y /= n;
-    let r = 0, far = 0;
+    let r = 0, far = 0, near = Infinity;
     for (const q of p) {
+      const d = Math.hypot(q.x - x, q.y - y);
       r = max(r, abs((q.x - x) * lx + (q.y - y) * ly));
-      far = max(far, Math.hypot(q.x - x, q.y - y));
+      far = max(far, d);
+      near = min(near, d);
     }
     // blue-violet into hot pink across the cell, slid one way or the other by its tone
     const slide = -c.tone * r * 1.1, ax = x + lx * slide, ay = y + ly * slide;
@@ -497,6 +512,22 @@ function paint() {
     light.addColorStop(0.36, MID);
     light.addColorStop(0.62, WARM);
     light.addColorStop(1, HOT);
+    // the shadow it casts on whatever is behind: the same shape, a little bigger, slid away from
+    // the pink light and fading out at its edge (longer and softer the nearer the cell)
+    const reach = 6 + 18 * z, cx = x - lx * reach, cy = y - ly * reach, grow = 1 + (14 + 22 * z) / near;
+    // it has faded to nothing by the shape's nearest edge, so no edge of the shadow ever shows
+    const cast = g.createRadialGradient(x, y, near * 0.5, x, y, near);   // in the shape's own space
+    cast.addColorStop(0, `rgba(3, 2, 22, ${SHADOW})`);
+    cast.addColorStop(0.5, `rgba(3, 2, 22, ${SHADOW * 0.7})`);
+    cast.addColorStop(0.8, `rgba(3, 2, 22, ${SHADOW * 0.25})`);
+    cast.addColorStop(1, 'rgba(3, 2, 22, 0)');
+    g.save();
+    g.translate(cx, cy);
+    g.scale(grow, grow);
+    g.translate(-x, -y);
+    g.fillStyle = cast;
+    g.fill(shape);
+    g.restore();
     g.fillStyle = light;
     g.fill(shape);
     // a soft bloom where the pink light lands
@@ -509,9 +540,11 @@ function paint() {
     // matte falloff: the form turns away into dark navy at its edges, deepest on the far side
     const sx = x + lx * far * 0.22, sy = y + ly * far * 0.22;
     const shade = g.createRadialGradient(sx, sy, far * 0.3, sx, sy, far * 1.3);
-    shade.addColorStop(0, SHADE + '0)');
-    shade.addColorStop(0.55, SHADE + '0.3)');
-    shade.addColorStop(1, SHADE + '0.92)');
+    // ... and farther cells sink into the dark all over
+    const sink = (1 - z) * DIM;
+    shade.addColorStop(0, SHADE + sink + ')');
+    shade.addColorStop(0.55, SHADE + (sink + (1 - sink) * 0.3) + ')');
+    shade.addColorStop(1, SHADE + (sink + (1 - sink) * 0.92) + ')');
     g.fillStyle = shade;
     g.fill(shape);
     // rough surface, pinned to the cell so it travels with it
