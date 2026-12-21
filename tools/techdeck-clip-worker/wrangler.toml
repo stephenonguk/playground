@@ -1,0 +1,7 @@
+name = "techdeck-clips"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[kv_namespaces]]
+binding = "CLIPS"
+id = "PASTE_KV_ID_HERE"   # npx wrangler kv namespace create CLIPS

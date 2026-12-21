@@ -862,8 +862,8 @@ function landed(nz) {
   const t = (d.roll - d.roll0) / TWO_PI_, startOver = Math.abs(Math.round(d.roll0 / Math.PI)) % 2 === 1;
   const nr = d.flipped ? Math.round(t * 2) / 2 : 0, ny = d.flipped ? Math.round((d.yaw - d.yaw0) / Math.PI) : 0, np = d.planPitch;
   if (!nr && !ny && !np && !grind) {                         // a plain ollie (or air off the kicker): nice, but it does not count towards the streak
-    if (d.catch || wheelsDown) flash(kicked ? 'air' : withStance('ollie'), 'good');
-    else { flash('bail', 'bad'); streak = 0; showScore(); }
+    if (d.catch || wheelsDown) { const nm = kicked ? 'air' : withStance('ollie'); flash(nm, 'good'); CLIP.land(nm, kicked ? 1 : CLIP.points(0, 0, 0, d.nollie, d.fakie), !!d.catch); }
+    else { flash('bail', 'bad'); CLIP.bail(); streak = 0; showScore(); }
     return;
   }
   if (d.catch || wheelsDown) {                               // stomped, or just landed wheels down: both count
@@ -871,11 +871,12 @@ function landed(nz) {
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
     const trick = nr || ny || np ? withStance(trickName(nr, ny, np)) : '';
     const said = (grind ? grind + (trick ? ' · ' + trick + ' out' : '') : trick) + (HYPE[streak] ? ' · ' + HYPE[streak] : '');
+    CLIP.land(said || trick, CLIP.points(nr, ny, np, d.nollie, d.fakie) + (grind ? 3 : 0), !!d.catch);
     if (d.catch) flash(said, 'stomp', 'Stomped');               // caught under the foot: its own big call, not a footnote
     else flash(said, 'good');
   } else {                                                   // came down on its side or grip down: say which way to adjust
     const off = startOver ? 0.5 : 0, aim = Math.max(Math.round(Math.abs(t) - off) + off, off || 1), short = Math.abs(t) < aim;   // nearest landable spin, at least one flip
-    streak = 0;
+    streak = 0; CLIP.bail();
     if (grind && !nr) { flash('bailed the ' + grind.split(' to ').pop(), 'bad'); showScore(); return; }
     flash(nz < -0.5 ? 'grip down · ' + (short ? 'flick harder' : 'flick softer') : 'on its side · ' + (short ? 'flick harder' : 'flick softer'), 'bad');
   }
@@ -1297,6 +1298,7 @@ function draw() {
   const L = deckLength(), W = L / LW, a = acc / STEP;
   const d = {};   // where to draw it: between the last two physics steps, so motion stays smooth at any frame rate
   for (const k in prev) d[k] = prev[k] + (deck[k] - prev[k]) * a;
+  CLIP.tick(d, L);
   const M = rot(d.yaw, d.pitch, d.roll);
   const overRack = rackAt(pointer.x, pointer.y);
   rackHover = pointer.type === 'mouse' && !fly ? overRack : -1;
