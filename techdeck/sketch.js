@@ -92,8 +92,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const dead = (v, z) => Math.sign(v) * Math.max(0, Math.abs(v) - z);
 
 const QUERY = new URLSearchParams(location.search), PREVIEW = QUERY.has('preview');   // ?preview: the front-page tile plays itself
-const SHARE = +QUERY.get('share') || (PREVIEW ? 0.3 : DECK_SHARE);   // ?share=0.5 for a close look
-const deckLength = () => clamp(width * SHARE, 110, 900);
+const SHARE = +QUERY.get('share') || (PREVIEW ? 0.15 : DECK_SHARE);   // the front-page tile: half what it was, so there is room to fly   // ?share=0.5 for a close look
+const deckLength = () => clamp(width * SHARE, PREVIEW ? 50 : 110, 900);   // (the small tile may go below the page's minimum)
 
 // ---------- decks ----------
 // the peeps: black decks, built from the board's texture in art.js. (The Ramp deck is out for now: { name: 'ramp' },
