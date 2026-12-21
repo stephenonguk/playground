@@ -56,7 +56,7 @@
     .vhs #vhs { display: block; }
     .vhs .back, .vhs #hint, .vhs #score, .vhs #bag { opacity: 0; pointer-events: none; transition: opacity .2s; }
     .vhs #defaultCanvas0 { filter: contrast(1.14) saturate(1.28) brightness(1.02) blur(.5px) hue-rotate(-5deg); }
-    #cotd { position: fixed; z-index: 5; top: 82px; right: 28px; text-align: right; font: 11px/1.5 ${FONT}; letter-spacing: .08em; text-transform: uppercase; color: #cfcdc6; cursor: pointer; background: none; border: 0; padding: 0; }
+    #cotd { position: fixed; z-index: 5; top: 120px; right: 28px; text-align: right; font: 11px/1.5 ${FONT}; letter-spacing: .08em; text-transform: uppercase; color: #cfcdc6; cursor: pointer; background: none; border: 0; padding: 0; }
     #cotd b { display: block; color: #fff; font-weight: 600; font-size: 12px; }
     #cotd:hover b { color: #E4F222; }
     .vhs #cotd { opacity: 0; pointer-events: none; }
@@ -76,6 +76,7 @@
     #clipPanel button.go { background: #E4F222; }
     #clipPanel button:disabled { opacity: .4; cursor: default; }
     #clipPanel .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    #clipPanel button.x { position: absolute; top: 6px; right: 8px; background: none; color: #f0eee8; border: 0; padding: 2px 8px; font-size: 22px; line-height: 1; letter-spacing: 0; }
     #clipPanel .st { margin: 10px 0 0; min-height: 1.5em; color: #E4F222; }
   `;
   document.head.appendChild(css);
@@ -88,7 +89,7 @@
   const cotd = Object.assign(document.createElement('button'), { id: 'cotd', type: 'button' });
   cotd.hidden = true;
   const panel = Object.assign(document.createElement('div'), { id: 'clipPanel' });
-  panel.innerHTML = `<h3>TAPE ENDED</h3><div class="big"></div><p class="sub"></p><p class="line"></p>
+  panel.innerHTML = `<button class="x" data-a="close" type="button" aria-label="Close">\u00d7</button><h3>TAPE ENDED</h3><div class="big"></div><p class="sub"></p><p class="line"></p>
     <div class="name" hidden><input maxlength="12" placeholder="YOUR NAME" autocomplete="off" spellcheck="false"><button class="go" type="button">Take the clip</button></div>
     <div class="row"><button class="ghost" data-a="watch" type="button">Watch</button><button class="ghost" data-a="dl" type="button">Download</button><button data-a="again" type="button">Record again</button></div>
     <p class="st"></p>`;
@@ -267,11 +268,15 @@
   }
   panel.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.a === 'close') { hidePanel(); return; }
     if (b.dataset.a === 'again') { hidePanel(); S.take = null; return; }
     if (b.dataset.a === 'watch' && S.take) { startReplay(S.take); return; }
     if (b.dataset.a === 'dl' && S.take) { download(S.take, b); return; }
     if (b.classList.contains('go')) doSubmit();
   });
+  // click anywhere off the panel (or Esc) closes it and drops you back in the sandbox; that click does not push the board
+  addEventListener('pointerdown', e => { if (panel.classList.contains('show') && !panel.contains(e.target) && !rec.contains(e.target)) { hidePanel(); e.stopPropagation(); e.preventDefault(); } }, true);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('show')) hidePanel(); });
   nameIn.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') doSubmit(); });
   async function doSubmit() {
     const name = clean(nameIn.value); if (!name) { st.textContent = 'Type a name first.'; nameIn.focus(); return; }

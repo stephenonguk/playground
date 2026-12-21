@@ -306,7 +306,7 @@ function cutPeep(img, size) {
 // Paper stickers, on a layer of their own so the floor can treat them differently from the spray paint: they stay crisp and
 // flat on the ground: a cream die-cut edge, paper grain, grime, scuffs, rubbed-through patches and torn edges. Each face is cut out of its
 // black square (see cutPeep); some have a corner peeled or picked at
-const STICKER_SIZE = [0.22, 0.5];   // little ones: how big (deck lengths). Each picture is used once, so how many = how many pictures
+const STICKER_SIZE = [0.3, 0.62];   // little ones: how big (deck lengths). Each picture is used once, so how many = how many pictures
 function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the peep faces; clients: the client-list logo stickers (already transparent); lots: the Lots cards (square, rounded corners)
   const A = FLOOR_ART, c = scratch(A.w * A.px, A.h * A.px), x = c.getContext('2d');
   if (!faces.length) return fromCanvas(c);
@@ -318,9 +318,9 @@ function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the
   x.imageSmoothingQuality = 'high';
   for (let n = 0, tries = 0; n < items.length && tries < 20000; tries++) {
     const item = items[n], mult = item.kind === 'client' ? 1.5 : item.kind === 'lot' ? 1.3 : 1;
-    const px = (rnd() - 0.5) * (A.w - 0.8), py = (rnd() - 0.5) * (A.h - 0.8), size = STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4);
-    if (Math.hypot(px, py * 1.1) < 0.8) continue;                                    // keep the middle clear: that is where the deck plays
-    if (placed.some(q => Math.hypot(q[0] - px, (q[1] - py) * 1.2) < 0.5 * (q[2] + size * mult) * 1.05)) continue;   // hardly any overlap
+    const px = (rnd() - 0.5) * 8.4, py = (rnd() - 0.5) * 6.4, size = STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4);
+    if (Math.hypot(px, py * 1.1) < 0.62) continue;                                    // keep the middle clear: that is where the deck plays
+    if (placed.some(q => Math.hypot(q[0] - px, (q[1] - py) * 1.2) < 0.5 * (q[2] + size * mult) * 0.92)) continue;   // hardly any overlap
     placed.push([px, py, size * mult]);
     const S = Math.round(size * mult * A.px);
     let cut;
