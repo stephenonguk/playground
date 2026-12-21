@@ -191,6 +191,7 @@ function greatShape(g, pairs, out, o) {
 
 // ---- the cursor
 let pointer = null;           // css px, while the mouse is in the window or a finger is down
+let grab = null;              // while the button is down: where it went down (units), so the rings under it are held and pulled
 let before = null;            // where the cursor was last frame (units)
 const speed = [0, 0];         // how fast it's moving (units a second), smoothed
 
@@ -214,7 +215,10 @@ function listen() {
   // (not while it's over the panel: dragging a slider shouldn't push the rings)
   const at = (e) => { pointer = e.target.closest && e.target.closest('.panel') ? null : [e.clientX, e.clientY]; };
   addEventListener('pointermove', at);
-  addEventListener('pointerdown', at);
+  addEventListener('pointerdown', (e) => { at(e); grab = pointer ? cursorUnits() : null; });
+  const let_go = () => { grab = null; };
+  addEventListener('pointerup', let_go);
+  addEventListener('pointercancel', let_go);
   const lift = (e) => { if (e.pointerType !== 'mouse') pointer = null; };
   addEventListener('pointerup', lift);
   addEventListener('pointercancel', lift);
@@ -272,20 +276,27 @@ function stepRings(dt, cursor) {
   const A = ACCORDION, M = AMBIENT;
   clock += dt;
   const off = cursor ? Math.hypot(cursor[0], cursor[1]) : 9;
-  const near = Math.max(0, Math.min(1, (1.7 - off) / 0.65));
-  const on = off < 1.25;
+  // full strength on the sphere, easing to 55% well off it, but never to nothing: far left / right / up / down still moves it
+  const near = 0.55 + 0.45 * Math.max(0, Math.min(1, (1.7 - off) / 0.65));
+  const on = !!cursor;
   if (on) focus += (ringAt(cursor[1]) - focus) * (1 - Math.exp(-dt * 12));
   wasOn = on;
 
   // the plan
   const nearness = near * near * (3 - 2 * near);
-  const side = cursor ? Math.max(-1.3, Math.min(1.3, cursor[0])) * A.slide : 0;
+  const side = cursor ? Math.max(-1.6, Math.min(1.6, cursor[0])) * A.slide : 0;
+  const cy = cursor ? Math.max(-SPAN, Math.min(SPAN, cursor[1])) : 0;   // past the top or bottom, it still acts on the end rings
   plan.forEach((p, k) => {
-    if (on) {
-      const dy = (cursor[1] - restY(k) - p.y) / A.reach;
+    if (on && grab) {
+      // dragging: the rings around where you grabbed come with you, as far as you pull
+      const w = Math.exp(-(((grab[1] - restY(k)) / (A.reach * 1.4)) ** 2));
+      p.x = Math.max(-A.most, Math.min(A.most, (cursor[0] - grab[0]) * w));
+      p.y = (cursor[1] - grab[1]) * w;
+    } else if (on) {
+      const dy = (cy - restY(k) - p.y) / A.reach;
       const pull = nearness * Math.exp(-dy * dy);
       p.y += pull * A.carry * push[1] * dt;
-      const dx = (cursor[1] - restY(k) - p.y) / A.bend;
+      const dx = (cy - restY(k) - p.y) / A.bend;
       p.x = nearness * Math.exp(-dx * dx) * side;
     } else {
       p.x = 0;
