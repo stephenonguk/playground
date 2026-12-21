@@ -36,22 +36,19 @@
   // ---------- styles and parts ----------
   const css = document.createElement('style');
   css.textContent = `
-    :root { --recb: 28px; }
-    .folio { --recb: 96px; }
-    #hint { bottom: calc(var(--recb) + 96px) !important; }
-    #rec { position: fixed; z-index: 6; left: 50%; bottom: calc(var(--recb) + env(safe-area-inset-bottom)); translate: -50% 0; width: 88px; height: 88px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; touch-action: manipulation;
+    #rec { position: fixed; z-index: 6; left: 50%; top: 18px; translate: -50% 0; width: 66px; height: 66px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; touch-action: manipulation;
       background: radial-gradient(circle at 50% 35%, #6b6a67, #2a2a28 70%); box-shadow: 0 0 0 3px #111, 0 6px 14px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.25);
       font: 700 10px/1 ${FONT}; letter-spacing: .14em; color: #ddd; text-transform: uppercase; display: grid; place-items: center; }
-    #rec::before { content: ''; position: absolute; inset: 9px; border-radius: 50%; background: repeating-conic-gradient(#1b1b1a 0 6deg, #3b3b39 6deg 12deg); box-shadow: inset 0 0 0 2px #111; }
-    #rec i { position: relative; width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; transition: transform .08s;
+    #rec::before { content: ''; position: absolute; inset: 7px; border-radius: 50%; background: repeating-conic-gradient(#1b1b1a 0 6deg, #3b3b39 6deg 12deg); box-shadow: inset 0 0 0 2px #111; }
+    #rec i { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; transition: transform .08s;
       background: radial-gradient(circle at 38% 30%, #ff8a7a 0, #e3261b 38%, #8e0d07 100%); box-shadow: 0 2px 5px rgba(0,0,0,.6), inset 0 -3px 6px rgba(0,0,0,.35); }
     #rec:active i { transform: scale(.93); }
-    #rec b { font: inherit; color: #fff; text-shadow: 0 1px 2px #600; font-size: 9px; letter-spacing: .12em; }
+    #rec b { font: inherit; color: #fff; text-shadow: 0 1px 2px #600; font-size: 8px; letter-spacing: .12em; }
     #rec.on i { animation: recpulse 1s steps(2) infinite; }
-    #rec.on b::before { content: ''; display: block; width: 14px; height: 14px; background: #fff; margin: 0 auto; border-radius: 2px; }
+    #rec.on b::before { content: ''; display: block; width: 11px; height: 11px; background: #fff; margin: 0 auto; border-radius: 2px; }
     #rec.on b span { display: none; }
     @keyframes recpulse { 50% { filter: brightness(.55); } }
-    #rec small { position: absolute; bottom: -17px; left: 50%; translate: -50% 0; font-size: 9px; letter-spacing: .16em; color: #b9b7b1; white-space: nowrap; }
+    #rec small { position: absolute; bottom: -15px; left: 50%; translate: -50% 0; font-size: 9px; letter-spacing: .16em; color: #b9b7b1; white-space: nowrap; }
     #vhs { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; display: none; }
     .vhs #vhs { display: block; }
     .vhs .back, .vhs #hint, .vhs #score, .vhs #bag { opacity: 0; pointer-events: none; transition: opacity .2s; }
