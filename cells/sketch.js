@@ -21,7 +21,8 @@ const RIPPLE = 1.6;      // how hard the pulse from a cut shoves the cells aroun
 const RIPPLE_SPEED = 900; // how fast that pulse travels outward, px per second
 const RIPPLE_REACH = 0.45; // how far it travels, as a share of the window
 const GROW = 1.5;        // how fast a cut piece grows back, per second
-const FILL = 0.5;        // most of the screen the cells may cover; past this they all get smaller
+const ROOM = 1.0;        // how much of its round size a cut cell keeps clear: lower packs them into flat sides
+const FILL = 0.4;        // most of the screen the cells may cover; past this they all get smaller
 const MIN_PIECE = 90;    // smallest piece a cut can make, px²
 const MAX_CELLS = 110;
 
@@ -119,6 +120,19 @@ function resample(p, n) {
   return out;
 }
 
+// a softer copy of an outline: each pass pulls every point toward its two neighbours
+function rounded(pts, passes) {
+  let p = pts;
+  const n = p.length;
+  for (let pass = 0; pass < passes; pass++) {
+    p = p.map((q, i) => {
+      const a = p[(i + n - 1) % n], b = p[(i + 1) % n];
+      return { x: (q.x * 2 + a.x + b.x) / 4, y: (q.y * 2 + a.y + b.y) / 4 };
+    });
+  }
+  return p;
+}
+
 // take the brush roughness off a traced outline, keeping its size
 function soften(pts) {
   const was = abs(area(pts)), n = constrain(round(sqrt(was) * 0.3), 20, 64);
@@ -186,7 +200,8 @@ function divide(c, cut, out) {
   if ((m.x - o.x) * nx + (m.y - o.y) * ny < 0) { nx = -nx; ny = -ny; }
   return polys.map((q, i) => {
     const way = i ? -1 : 1, count = constrain(round(sqrt(c.goal) * 0.3), 20, 64);
-    const pts = resample(q, count).map(v => ({ x: v.x + nx * way * 2, y: v.y + ny * way * 2 }));
+    // take the corners off the cut edge at once, so a piece is never angular
+    const pts = rounded(resample(q, count), 9).map(v => ({ x: v.x + nx * way * 2, y: v.y + ny * way * 2 }));
     const piece = makeCell(pts, c.goal, c.vx + nx * way * KICK, c.vy + ny * way * KICK);
     piece.tone = c.tone;                       // pieces keep their parent's tone
     piece.heal = 1;
@@ -277,7 +292,7 @@ function grow(c, goal, dt) {
   const r = c.rest, n = r.length, was = abs(area(r));
   // a fresh piece rounds off into a blob: most of the way to a circle in about a second
   if (c.heal > 0.02) {
-    const R = sqrt(was / PI), dir = area(r) > 0 ? 1 : -1, k = 1 - exp(-dt * 4 * c.heal);
+    const R = sqrt(was / PI), dir = area(r) > 0 ? 1 : -1, k = 1 - exp(-dt * 9 * c.heal);
     let sx = 0, sy = 0;
     for (let i = 0; i < n; i++) {
       const a = atan2(r[i].y, r[i].x) - dir * TWO_PI * i / n;
@@ -289,7 +304,7 @@ function grow(c, goal, dt) {
       r[i].x += (R * cos(a) - r[i].x) * k;
       r[i].y += (R * sin(a) - r[i].y) * k;
     }
-    c.heal *= exp(-dt * 2);
+    c.heal *= exp(-dt * 3);
   }
   const want = was + (goal - was) * (1 - exp(-dt * GROW)), s = sqrt(want / max(1, abs(area(r))));
   for (const q of r) { q.x *= s; q.y *= s; }
@@ -358,7 +373,7 @@ function shove() {
     if (a.x0 > b.x1 + GAP || b.x0 > a.x1 + GAP || a.y0 > b.y1 + GAP || b.y0 > a.y1 + GAP) continue;
     const dx = b.mid.x - a.mid.x, dy = b.mid.y - a.mid.y, d = Math.hypot(dx, dy) || 1;
     let push = 0;
-    if (a.round && b.round) push = max(0, (a.r + b.r) * 0.92 + GAP - d) * 0.15;
+    if (a.round && b.round) push = max(0, (a.r + b.r) * ROOM + GAP - d) * 0.2;
     if (inside(a.p, b.mid.x, b.mid.y) || inside(b.p, a.mid.x, a.mid.y)) push = max(push, 2);
     if (!push) continue;
     slide(a, -dx / d * push, -dy / d * push);
@@ -454,7 +469,8 @@ function paint() {
   background(GROUND);
   const g = drawingContext, lx = 0.76, ly = 0.65;      // the way the pink light travels from
   for (const c of cells) {
-    const p = c.p, n = p.length, shape = new Path2D();
+    // drawn a little softer than the physics outline, so no corner ever shows
+    const p = rounded(c.p, 2), n = p.length, shape = new Path2D();
     shape.moveTo((p[n - 1].x + p[0].x) / 2, (p[n - 1].y + p[0].y) / 2);
     for (let i = 0; i < n; i++) {
       const b = p[(i + 1) % n];
