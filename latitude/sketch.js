@@ -247,7 +247,7 @@ function listen() {
 // bunches that way, and it stays like that while the cursor is on; sideways, those rings are planned toward the
 // cursor's side. Once it lets go, every plan goes home, and the delays send the rings off one after another,
 // outward from where it was
-let clock = 0, wasOn = false, focus = (RINGS - 1) / 2, calmness = 1;
+let dragEase = 0, clock = 0, wasOn = false, focus = (RINGS - 1) / 2, calmness = 1;
 let plan = Array.from({ length: RINGS }, () => ({ x: 0, y: 0 }));
 let push = [0, 0];             // the cursor's speed in the stack's frame (units a second)
 const history = [];            // the plans, frame by frame, for the delayed rings to read
@@ -289,9 +289,13 @@ function stepRings(dt, cursor) {
   plan.forEach((p, k) => {
     if (on && grab) {
       // dragging: the rings around where you grabbed come with you, as far as you pull
-      const w = Math.exp(-(((grab[1] - restY(k)) / (A.reach * 1.4)) ** 2));
-      p.x = Math.max(-A.most, Math.min(A.most, (cursor[0] - grab[0]) * w));
-      p.y = (cursor[1] - grab[1]) * w;
+      // a wide, smooth hold (the whole stack leans after your hand), and the pull eases off the further you go
+      // instead of running out at a hard stop, so it stretches like fabric rather than snapping
+      // falls off with distance from where you grabbed: the end rings barely feel a pull on the middle
+      const w = Math.exp(-(((grab[1] - restY(k)) / (A.reach * 1.6)) ** 2));
+      const soft = (d, m) => m * Math.tanh(d / m);
+      p.x = soft((cursor[0] - grab[0]) * w, A.most * 0.9);
+      p.y = soft((cursor[1] - grab[1]) * w, 0.7);
     } else if (on) {
       const dy = (cy - restY(k) - p.y) / A.reach;
       const pull = nearness * Math.exp(-dy * dy);
@@ -305,7 +309,7 @@ function stepRings(dt, cursor) {
   });
   orderPlan();
   history.push({ t: clock, x: plan.map((p) => p.x), y: plan.map((p) => p.y) });
-  const keep = clock - (RINGS * A.stagger + 0.2);
+  const keep = clock - (RINGS * A.stagger * 2.3 + 0.2);
   while (history.length > 2 && history[1].t < keep) history.shift();
 
   // the ripple: full when it's left alone, mostly settled while it's being pushed
@@ -313,9 +317,11 @@ function stepRings(dt, cursor) {
   const amb = M.amount * calmness;
 
   // each ring glides after its (delayed) plan: critically damped, so it eases in and never overshoots
-  const w = 2 * Math.PI * A.hz;
+  // dragging: a touch slower and more staggered, so the pull rolls down the stack
+  dragEase += ((grab ? 1 : 0) - dragEase) * (1 - Math.exp(-dt * 6));
+  const w = 2 * Math.PI * A.hz * (1 - 0.35 * dragEase);
   const goal = rings.map((g, k) => {
-    const [x, y] = planned(k, A.stagger * Math.abs(k - focus));
+    const [x, y] = planned(k, A.stagger * (1 + 1.2 * dragEase) * Math.abs(k - focus));
     const ph = 2 * Math.PI * clock / M.period - k * M.wave;
     const sw = 2 * Math.PI * clock / M.swayPeriod - k * M.wave * 0.6;
     return [x + amb * M.sway * Math.sin(sw), y + amb * M.lift * Math.sin(ph)];
