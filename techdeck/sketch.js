@@ -404,6 +404,9 @@ function preload() {
   boardModel = loadModel('model/fingerboard_ramp.obj');
   boardTex = loadImage('model/fingerboard_ramp_tex.png');
   DECKS.forEach(dk => { if (dk.src) dk.img = loadImage(dk.src); });
+  clientImgs = ['clients-a', 'clients-b'].map(n => loadImage('stickers/' + n + '.webp'));   // the client list, as stickers
+  lotImgs = Array.from({ length: 9 }, (_, i) => loadImage('lots/lot' + (i + 1) + '.webp'));   // Lots, season 1
+  faceImgs = Array.from({ length: FACE_COUNT }, (_, i) => loadImage('faces/f' + String(i + 1).padStart(2, '0') + '.webp'));   // the old stickers on the floor
   if (BAG_ON) stickerImgs = STICKERS.map(n => loadImage('stickers/' + n + '.webp'));   // for the kicker and rail
 }
 function setup() {
@@ -436,7 +439,7 @@ function setup() {
     });
   }
   floorShader = createShader(FLOOR_VERT, FLOOR_FRAG);
-  if (MODEL) floorArt = makeFloorPeeps(Object.fromEntries(DECKS.map(dk => [dk.name, dk.img])));
+  if (MODEL) { floorArt = makeFloorPeeps(Object.fromEntries(DECKS.map(dk => [dk.name, dk.img]))); floorStickers = makeFloorStickerLayer(faceImgs, clientImgs, lotImgs); }
   if (document.fonts) document.fonts.ready.then(() => { rackCache = null; });   // the hint can change height once its font is in
   hudCtx = el('hud').getContext('2d');
   sizeHud();
@@ -979,7 +982,8 @@ function drawShadow(d, M, W, fade = 1) {
 // ---------- the floor ----------
 // a big flat quad on the ground, coloured in a shader: the floor colour, plus each lamp's pool (the first lamp can
 // paint a colour ramp instead), plus a fine grain so it reads as a surface (and does not band), plus the graffiti
-let floorShader, floorArt;
+let floorShader, floorArt, floorStickers, faceImgs = [], clientImgs = [], lotImgs = [];
+const FACE_COUNT = 46;   // faces/f01.webp ... (the sticker faces on the floor)
 // the peeps sprayed on the floor (laid out in art.js). fade: how strong the paint still is; wear: how much of it has
 // gone, all over, and the extra in the middle where the board rides. All 0 to 1; fade 0 takes it off
 const FLOOR_PAINT = { fade: 0.56, wear: 0.36, middle: 0.14, reach: 1.5 };   // reach: how far out the middle goes, in deck lengths
@@ -1019,6 +1023,7 @@ uniform vec3 uRampB;
 uniform float uGrain;
 uniform float uScale;
 uniform sampler2D uArt;
+uniform sampler2D uStk;   // the paper stickers: their own layer, so they wear like paper and not like paint
 uniform vec2 uArtSize;
 uniform vec4 uPaint;     // fade, wear, extra wear in the middle, how far out the middle goes
 uniform float uTarmac;   // how light the floor itself is: the paint gets the light the floor gets
@@ -1040,6 +1045,7 @@ void main() {
   }
   float fine = noise(vPos / (0.006 * uScale)), mid = noise(vPos / (0.05 * uScale));
   c *= 1.0 + uGrain * (0.7 * fine + 0.3 * mid - 0.5);
+  vec3 lit = c;   // the floor with its lamps and grain, before any paint: the stickers take their light from this, so no paint shows through them
   vec2 q = vPos / uScale, uv = q / uArtSize + 0.5;
   vec4 art = texture2D(uArt, uv);
   if (uPaint.x > 0.0 && art.a > 0.004 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
@@ -1049,6 +1055,15 @@ void main() {
     float gone = uPaint.y + uPaint.z * exp(-dot(q, q) / (uPaint.w * uPaint.w)) + 0.2 * smoothstep(0.68, 0.95, scuff);
     float k = uPaint.x * smoothstep(gone - 0.17, gone + 0.19, held);
     c = c * (1.0 - art.a * k) + art.rgb * k * c / uTarmac;   // (the picture's colours come multiplied by its alpha)
+  }
+  vec4 stk = texture2D(uStk, uv);
+  if (uPaint.x > 0.0 && stk.a > 0.004 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
+    // paper holds on better than paint, but it is flat on the ground and gets scuffed, dirty and rubbed through in patches
+    float held2 = 0.3 * fine + 0.3 * mid + 0.4 * noise(q * 9.0 + 5.0);
+    float scuff2 = noise(vec2(q.x * 0.9 + q.y * 0.3 + 70.0, (q.y - q.x * 0.3) * 26.0 + 10.0));
+    float k2 = smoothstep(0.06, 0.14, held2 - 0.16 * smoothstep(0.62, 0.9, scuff2));   // solid paper; it only goes where it has worn right through
+    float dirt = 0.78 + 0.22 * noise(q * 5.0 + 21.0);                                   // dulled by the street, not shiny
+    c = c * (1.0 - stk.a * k2) + stk.rgb * k2 * dirt * lit / uTarmac;
   }
   c += (hash(gl_FragCoord.xy) - 0.5) / 128.0;
   gl_FragColor = vec4(c, 1.0);
@@ -1071,7 +1086,7 @@ function drawFloor(D) {
   }
   S.setUniform('uGrain', LOOK.grain || 0); S.setUniform('uScale', deckLength());
   S.setUniform('uPaint', floorArt ? [FLOOR_PAINT.fade, FLOOR_PAINT.wear, FLOOR_PAINT.middle, FLOOR_PAINT.reach] : [0, 0, 0, 1]);
-  if (floorArt) S.setUniform('uArt', floorArt);
+  if (floorArt) { S.setUniform('uArt', floorArt); S.setUniform('uStk', floorStickers); }
   S.setUniform('uArtSize', [FLOOR_ART.w, FLOOR_ART.h]); S.setUniform('uTarmac', LOOK.lamps ? 0.55 : LOOK.floor[0] / 255 / 0.85);
   gl.disable(gl.DEPTH_TEST);
   beginShape(TRIANGLE_STRIP);
@@ -1079,7 +1094,7 @@ function drawFloor(D) {
   endShape();
   gl.enable(gl.DEPTH_TEST);
   resetShader();
-  mip(floorArt);
+  mip(floorArt); mip(floorStickers);
 }
 
 // the front-page tile: a kickflip every couple of seconds, caught on the way down

@@ -302,6 +302,100 @@ function cutPeep(img, size) {
   return { c, bright };
 }
 
+// ---------- old stickers on the floor ----------
+// Paper stickers, on a layer of their own so the floor can treat them differently from the spray paint: they stay crisp and
+// flat on the ground: a cream die-cut edge, paper grain, grime, scuffs, rubbed-through patches and torn edges. Each face is cut out of its
+// black square (see cutPeep); some have a corner peeled or picked at
+const STICKER_SIZE = [0.22, 0.5];   // little ones: how big (deck lengths). Each picture is used once, so how many = how many pictures
+function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the peep faces; clients: the client-list logo stickers (already transparent); lots: the Lots cards (square, rounded corners)
+  const A = FLOOR_ART, c = scratch(A.w * A.px, A.h * A.px), x = c.getContext('2d');
+  if (!faces.length) return fromCanvas(c);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // every picture goes down once, never twice: the big ones first (they are the hardest to fit), then the little faces
+  const shuf = a => a.map(v => [rnd(), v]).sort((u, w) => u[0] - w[0]).map(u => u[1]);
+  const items = [...shuf(lots).map(img => ({ img, kind: 'lot' })), ...shuf(clients).map(img => ({ img, kind: 'client' })), ...shuf(faces).map(img => ({ img, kind: 'face' }))], placed = [];
+  x.imageSmoothingQuality = 'high';
+  for (let n = 0, tries = 0; n < items.length && tries < 20000; tries++) {
+    const item = items[n], mult = item.kind === 'client' ? 1.5 : item.kind === 'lot' ? 1.3 : 1;
+    const px = (rnd() - 0.5) * (A.w - 0.8), py = (rnd() - 0.5) * (A.h - 0.8), size = STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4);
+    if (Math.hypot(px, py * 1.1) < 0.8) continue;                                    // keep the middle clear: that is where the deck plays
+    if (placed.some(q => Math.hypot(q[0] - px, (q[1] - py) * 1.2) < 0.5 * (q[2] + size * mult) * 1.05)) continue;   // hardly any overlap
+    placed.push([px, py, size * mult]);
+    const S = Math.round(size * mult * A.px);
+    let cut;
+    if (item.kind === 'lot') {                                                       // a Lots card: a square sticker with rounded corners
+      cut = scratch(S, S); cut.getContext('2d').drawImage(item.img.canvas, 0, 0, S, S);
+    } else if (item.kind === 'client') {                                             // a logo sticker: fit it in the square, its own outline is the die-cut
+      const src = item.img.canvas, f = Math.min(S / src.width, S / src.height);
+      cut = scratch(S, S); cut.getContext('2d').drawImage(src, (S - src.width * f) / 2, (S - src.height * f) / 2, src.width * f, src.height * f);
+    } else cut = cutPeep(item.img, S).c;
+    const pad = Math.max(3, Math.round(S * 0.055));
+    const m = S + pad * 2, st = scratch(m, m), sx = st.getContext('2d');
+    const sil = scratch(S, S), six = sil.getContext('2d');                           // the cut-out as a solid cream shape
+    const cr = 238 + rnd() * 14 | 0, cg = 233 + rnd() * 14 | 0, cb = 218 + rnd() * 18 | 0;
+    six.drawImage(cut, 0, 0); six.globalCompositeOperation = 'source-in'; six.fillStyle = `rgb(${cr},${cg},${cb})`; six.fillRect(0, 0, S, S);
+    for (let k = 0; k < 20; k++) sx.drawImage(sil, pad + pad * Math.cos(k / 20 * 6.2832), pad + pad * Math.sin(k / 20 * 6.2832));   // grown all round: the border
+    sx.drawImage(cut, pad, pad);
+    {                                                                                // paper is solid: anything enclosed by the die-cut edge becomes opaque cream, so nothing shows through
+      const id = sx.getImageData(0, 0, m, m), d = id.data, out = new Uint8Array(m * m), stack = [];
+      const push = i => { if (!out[i] && d[i * 4 + 3] < 128) { out[i] = 1; stack.push(i); } };
+      for (let i = 0; i < m; i++) { push(i); push((m - 1) * m + i); push(i * m); push(i * m + m - 1); }
+      while (stack.length) { const i = stack.pop(), xx = i % m; if (xx) push(i - 1); if (xx < m - 1) push(i + 1); if (i >= m) push(i - m); if (i < m * (m - 1)) push(i + m); }
+      for (let i = 0; i < m * m; i++) {
+        if (out[i]) continue;                                                        // inside the cut
+        const a = d[i * 4 + 3];
+        if (a === 255) continue;
+        const t = a / 255;                                                           // blend whatever is there over cream, and make it solid
+        d[i * 4] = d[i * 4] * t + cr * (1 - t); d[i * 4 + 1] = d[i * 4 + 1] * t + cg * (1 - t); d[i * 4 + 2] = d[i * 4 + 2] * t + cb * (1 - t); d[i * 4 + 3] = 255;
+      }
+      sx.putImageData(id, 0, 0);
+    }
+    sx.globalCompositeOperation = 'source-atop';                                     // printed paper from here on, only where the sticker is
+    sx.fillStyle = 'rgba(232,220,196,0.13)'; sx.fillRect(0, 0, m, m);                // the print has gone a little dull and yellow
+    for (let k = 0; k < m * m * 0.06; k++) {                                         // paper fibre
+      const v = rnd() < 0.5 ? 255 : 90;
+      sx.fillStyle = `rgba(${v},${v},${v - 10},${0.04 + rnd() * 0.1})`;
+      sx.fillRect(rnd() * m, rnd() * m, 1, 1 + rnd());
+    }
+    for (let k = 0; k < 2 + rnd() * 3; k++) {                                        // creases, pressed flat: just a faint dark line
+      const x0 = rnd() * m, y0 = rnd() * m, a = rnd() * 3.14, l = m * (0.3 + rnd() * 0.5);
+      sx.lineWidth = 0.7; sx.strokeStyle = 'rgba(50,42,34,0.16)'; sx.beginPath(); sx.moveTo(x0, y0); sx.lineTo(x0 + Math.cos(a) * l, y0 + Math.sin(a) * l); sx.stroke();
+    }
+    for (let k = 0; k < 7 + rnd() * 6; k++) {                                        // ground-in dirt and tyre scuffs, dark and flat
+      const x0 = rnd() * m, y0 = rnd() * m, a = rnd() * 3.14, l = m * (0.2 + rnd() * 0.6);
+      sx.lineCap = 'round'; sx.lineWidth = 1.5 + rnd() * m * 0.05; sx.strokeStyle = `rgba(38,32,26,${0.05 + rnd() * 0.16})`;
+      sx.beginPath(); sx.moveTo(x0, y0); sx.lineTo(x0 + Math.cos(a) * l, y0 + Math.sin(a) * l); sx.stroke();
+    }
+    for (let k = 0; k < 6 + rnd() * 8; k++) {                                        // grime patches
+      const gx = rnd() * m, gy = rnd() * m, gr = m * (0.05 + rnd() * 0.14);
+      for (let j = 0; j < 40; j++) { sx.fillStyle = `rgba(45,38,30,${0.04 + rnd() * 0.12})`; sx.fillRect(gx + (rnd() - 0.5) * gr * 2, gy + (rnd() - 0.5) * gr * 2, 1 + rnd() * 3, 1 + rnd() * 3); }
+    }
+    sx.globalCompositeOperation = 'destination-out';
+    if (rnd() < 0.5) {                                                               // a corner torn away
+      const cn = Math.floor(rnd() * 4), r = m * (0.14 + 0.16 * rnd()), cx = cn % 2 ? m : 0, cy = cn > 1 ? m : 0, ex = cx + (cn % 2 ? -r : r), ey = cy + (cn > 1 ? -r : r);
+      sx.beginPath(); sx.moveTo(cx, cy); sx.lineTo(ex, cy); sx.lineTo(cx, ey); sx.closePath(); sx.fill();
+    }
+    for (let k = 0; k < 2 + rnd() * 3; k++) {                                        // print rubbed thin: patches the ground shows through
+      const wx = rnd() * m, wy = rnd() * m, wr = m * (0.03 + rnd() * 0.06);
+      for (let j = 0; j < 45; j++) { sx.fillStyle = `rgba(0,0,0,${0.25 + rnd() * 0.6})`; sx.fillRect(wx + (rnd() - 0.5) * wr * 2.4, wy + (rnd() - 0.5) * wr * 1.6, 1 + rnd() * 3, 1 + rnd() * 2.5); }
+    }
+    for (let k = 0; k < 10 + rnd() * 30; k++) {                                      // a few nicks and picked-at bits on the edge only
+      const a = rnd() * 6.28, rr = m * (0.44 + rnd() * 0.08);
+      sx.fillStyle = 'rgba(0,0,0,1)'; sx.beginPath(); sx.arc(m / 2 + Math.cos(a) * rr, m / 2 + Math.sin(a) * rr, 0.6 + rnd() * 1.8, 0, 6.2832); sx.fill();
+    }
+    x.save();
+    x.translate((px + A.w / 2) * A.px, (py + A.h / 2) * A.px);
+    x.scale(1, FLOOR_STRETCH);
+    x.rotate((rnd() - 0.5) * 1.8);
+    x.shadowColor = 'rgba(0,0,0,0.3)'; x.shadowBlur = 1.5; x.shadowOffsetX = 0; x.shadowOffsetY = 0;   // lying flat: only a hairline of contact
+    x.drawImage(st, -m / 2, -m / 2);
+    x.restore();
+    n++;
+  }
+  return fromCanvas(c);
+}
+
 function makeFloorPeeps(peeps) {                 // peeps: name -> p5.Image
   const A = FLOOR_ART, c = scratch(A.w * A.px, A.h * A.px), x = c.getContext('2d');
   let seed = 7;
