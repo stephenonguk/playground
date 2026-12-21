@@ -4,15 +4,15 @@
 
 const GROUND = '#04050F';                 // near-black navy
 // two lights on matte clay: blue-violet from the top left, hot pink from the bottom right
-const COOL = '#2414D2', MID = '#A512E6', WARM = '#F414C4', HOT = '#FF3A98';
+const COOL = '#4B2BFF', MID = '#C12FFF', WARM = '#FF2BD2', HOT = '#FF62AC';
 const SHADE = 'rgba(5, 4, 34, ';          // what the forms fall away into at their edges
 const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or pink (+)
 const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
-const DIM = 0.3;                          // how far the farthest cells sink into the dark, 0 to 1
-const SHADOW = 0.85;                      // strength of the shadow a near cell casts on the ones behind
+const DIM = 0.12;                         // how far the farthest cells sink into the dark, 0 to 1
+const SHADOW = 0.5;                       // strength of the shadow a near cell casts on the ones behind
 const ROUGH = 0.3;                        // rough clay surface on the cells, 0 to 1
 const GRAIN = 0.14;                       // film grain over everything, 0 to 1
-const SHINE = 0.32;      // strength of the soft highlight on the pink side, 0 to 1
+const SHINE = 0.42;      // strength of the soft highlight on the pink side, 0 to 1
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
 const DRIFT = 0.08;      // how hard each cell wanders on its own
@@ -474,9 +474,10 @@ function draw() {
   paint();
 }
 
-// how near a cell is, 0 far to 1 near: its own depth, bobbing slowly
+// how near a cell is, 0 far to 1 near. It never changes, so which cell is in front of
+// which never changes either, and no shadow ever flips
 function depth(c) {
-  return constrain(c.z + 0.12 * Math.sin(clock * 0.5 + c.seed), 0, 1);
+  return c.z;
 }
 
 function paint() {
@@ -543,8 +544,8 @@ function paint() {
     // ... and farther cells sink into the dark all over
     const sink = (1 - z) * DIM;
     shade.addColorStop(0, SHADE + sink + ')');
-    shade.addColorStop(0.55, SHADE + (sink + (1 - sink) * 0.2) + ')');
-    shade.addColorStop(1, SHADE + (sink + (1 - sink) * 0.78) + ')');
+    shade.addColorStop(0.55, SHADE + (sink + (1 - sink) * 0.1) + ')');
+    shade.addColorStop(1, SHADE + (sink + (1 - sink) * 0.55) + ')');
     g.fillStyle = shade;
     g.fill(shape);
     // rough surface, pinned to the cell so it travels with it
