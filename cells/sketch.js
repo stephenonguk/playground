@@ -2,7 +2,7 @@
 // grows back to its parent's size. Cells drift, wobble and bounce off one another.
 // R starts again. ?preview cuts by itself (the Playground's front-page tile).
 
-const PINK = '#FF00BF';
+const COLOURS = ['#FF00BF', '#FF6A1A', '#FFE61A', '#2BFF7E'];   // pink, orange, yellow, green
 const SHINE = 0.5;       // strength of the white highlight, 0 to 1
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
@@ -40,12 +40,30 @@ function reset() {
     const smooth = soften(pts);
     return makeCell(smooth, abs(area(smooth)));
   });
+  paintCells();
   blade = null;
   owed = 0;
   clock = 0;
   pulses = [];
   auto = null;
   rest = 50;
+}
+
+// give each cell the colour its nearest neighbours use least, so the same colour rarely touches
+function paintCells() {
+  const mids = cells.map(c => centroid(c.p)), used = COLOURS.map(() => 0);
+  cells.forEach((c, i) => {
+    const near = cells.map((o, j) => j).filter(j => j < i)
+      .sort((a, b) => dist(mids[i].x, mids[i].y, mids[a].x, mids[a].y) - dist(mids[i].x, mids[i].y, mids[b].x, mids[b].y))
+      .slice(0, 4);
+    let best = 0, low = Infinity;
+    COLOURS.forEach((col, k) => {
+      const score = near.filter(j => cells[j].colour === col).length * 10 + used[k];
+      if (score < low) { low = score; best = k; }
+    });
+    used[best]++;
+    c.colour = COLOURS[best];
+  });
 }
 
 // ---------- a cell: outline points, the shape it wants to be, and the size it wants to be ----------
@@ -56,7 +74,7 @@ function makeCell(pts, goal, vx = 0, vy = 0) {
     p: pts.map(q => ({ x: q.x, y: q.y })),
     rest: pts.map(q => ({ x: q.x - c.x, y: q.y - c.y })),
     goal, vx, vy, jx: 0, jy: 0,
-    heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
+    colour: COLOURS[0], heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
   };
 }
 
@@ -164,6 +182,7 @@ function divide(c, cut, out) {
     const way = i ? -1 : 1, count = constrain(round(sqrt(c.goal) * 0.3), 20, 64);
     const pts = resample(q, count).map(v => ({ x: v.x + nx * way * 2, y: v.y + ny * way * 2 }));
     const piece = makeCell(pts, c.goal, c.vx + nx * way * KICK, c.vy + ny * way * KICK);
+    piece.colour = c.colour;                   // pieces keep their parent's colour
     piece.heal = 1;
     piece.pop = 1;
     piece.born = true;                         // its own pulse passes it by
@@ -435,7 +454,7 @@ function paint() {
       const b = p[(i + 1) % n];
       shape.quadraticCurveTo(p[i].x, p[i].y, (p[i].x + b.x) / 2, (p[i].y + b.y) / 2);
     }
-    g.fillStyle = PINK;
+    g.fillStyle = c.colour;
     g.fill(shape);
     // soft white light from the top left
     const m = centroid(p), r = sqrt(abs(area(p)) / PI);
