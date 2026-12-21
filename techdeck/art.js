@@ -272,6 +272,8 @@ const FLOOR_PEEPS = [
   { name: 'tongue', x: -2.9, y: 1.1, size: 2.1, turn: -0.16, paint: 0.5 },
   { name: 'sunny', x: 0, y: -0.1, size: 4.1, turn: -0.07, paint: 1 },
 ];
+const FOLIO = /[?&]folio\b/.test(location.search);
+const STICK_ART = FOLIO ? { w: 24, h: 18, px: 120 } : { w: 10, h: 8, px: 210 };   // the sticker layer: on the slideshow the deck is small, so the frame holds far more floor and needs a bigger sheet
 const FLOOR_ART = { w: 10, h: 8, px: 210 };   // the picture: deck lengths across and down, and px to a deck length
 const FLOOR_STRETCH = 1.3;                    // painted taller than it is, like road markings, as you see the floor at a slant
 
@@ -308,17 +310,19 @@ function cutPeep(img, size) {
 // black square (see cutPeep); some have a corner peeled or picked at
 const STICKER_SIZE = [0.3, 0.62];   // little ones: how big (deck lengths). Each picture is used once, so how many = how many pictures
 function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the peep faces; clients: the client-list logo stickers (already transparent); lots: the Lots cards (square, rounded corners)
-  const A = FLOOR_ART, c = scratch(A.w * A.px, A.h * A.px), x = c.getContext('2d');
+  const A = STICK_ART, c = scratch(A.w * A.px, A.h * A.px), x = c.getContext('2d');
   if (!faces.length) return fromCanvas(c);
   let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   // every picture goes down once, never twice: the big ones first (they are the hardest to fit), then the little faces
   const shuf = a => a.map(v => [rnd(), v]).sort((u, w) => u[0] - w[0]).map(u => u[1]);
-  const items = [...shuf(lots).map(img => ({ img, kind: 'lot' })), ...shuf(clients).map(img => ({ img, kind: 'client' })), ...shuf(faces).map(img => ({ img, kind: 'face' }))], placed = [];
+  const few = (arr, keep) => shuf(arr).slice(0, Math.max(1, Math.round(arr.length * keep))), KEEP = 0.25;   // a light sprinkle: a quarter of them
+  const WIDE = FOLIO ? 2.6 : 1;
+  const items = [...few(lots, KEEP).map(img => ({ img, kind: 'lot' })), ...few(clients, KEEP).map(img => ({ img, kind: 'client' })), ...few(faces, KEEP).map(img => ({ img, kind: 'face' }))], placed = [];
   x.imageSmoothingQuality = 'high';
   for (let n = 0, tries = 0; n < items.length && tries < 20000; tries++) {
     const item = items[n], mult = item.kind === 'client' ? 1.5 : item.kind === 'lot' ? 1.3 : 1;
-    const px = (rnd() - 0.5) * 8.4, py = (rnd() - 0.5) * 6.4, size = STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4);
+    const px = (rnd() - 0.5) * Math.min(8.4 * WIDE, A.w - 0.8), py = (rnd() - 0.5) * Math.min(6.4 * WIDE, A.h - 0.8), size = (STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4)) * (FOLIO ? 1.9 : 1);
     if (Math.hypot(px, py * 1.1) < 0.62) continue;                                    // keep the middle clear: that is where the deck plays
     if (placed.some(q => Math.hypot(q[0] - px, (q[1] - py) * 1.2) < 0.5 * (q[2] + size * mult) * 0.92)) continue;   // hardly any overlap
     placed.push([px, py, size * mult]);

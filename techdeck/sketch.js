@@ -1024,6 +1024,7 @@ uniform vec3 uRampB;
 uniform float uGrain;
 uniform float uScale;
 uniform sampler2D uArt;
+uniform vec2 uStkSize;
 uniform sampler2D uStk;   // the paper stickers: their own layer, so they wear like paper and not like paint
 uniform vec2 uArtSize;
 uniform vec4 uPaint;     // fade, wear, extra wear in the middle, how far out the middle goes
@@ -1057,8 +1058,9 @@ void main() {
     float k = uPaint.x * smoothstep(gone - 0.17, gone + 0.19, held);
     c = c * (1.0 - art.a * k) + art.rgb * k * c / uTarmac;   // (the picture's colours come multiplied by its alpha)
   }
-  vec4 stk = texture2D(uStk, uv);
-  if (uPaint.x > 0.0 && stk.a > 0.004 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
+  vec2 suv = q / uStkSize + 0.5;
+  vec4 stk = texture2D(uStk, suv);
+  if (uPaint.x > 0.0 && stk.a > 0.004 && suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0) {
     // paper holds on better than paint, but it is flat on the ground and gets scuffed, dirty and rubbed through in patches
     float held2 = 0.3 * fine + 0.3 * mid + 0.4 * noise(q * 9.0 + 5.0);
     float scuff2 = noise(vec2(q.x * 0.9 + q.y * 0.3 + 70.0, (q.y - q.x * 0.3) * 26.0 + 10.0));
@@ -1088,7 +1090,7 @@ function drawFloor(D) {
   S.setUniform('uGrain', LOOK.grain || 0); S.setUniform('uScale', deckLength());
   S.setUniform('uPaint', floorArt ? [FLOOR_PAINT.fade, FLOOR_PAINT.wear, FLOOR_PAINT.middle, FLOOR_PAINT.reach] : [0, 0, 0, 1]);
   if (floorArt) { S.setUniform('uArt', floorArt); S.setUniform('uStk', floorStickers); }
-  S.setUniform('uArtSize', [FLOOR_ART.w, FLOOR_ART.h]); S.setUniform('uTarmac', LOOK.lamps ? 0.55 : LOOK.floor[0] / 255 / 0.85);
+  S.setUniform('uArtSize', [FLOOR_ART.w, FLOOR_ART.h]); S.setUniform('uStkSize', [STICK_ART.w, STICK_ART.h]); S.setUniform('uTarmac', LOOK.lamps ? 0.55 : LOOK.floor[0] / 255 / 0.85);
   gl.disable(gl.DEPTH_TEST);
   beginShape(TRIANGLE_STRIP);
   vertex(-4 * D, -3 * D, 0); vertex(4 * D, -3 * D, 0); vertex(-4 * D, 1.5 * D, 0); vertex(4 * D, 1.5 * D, 0);
