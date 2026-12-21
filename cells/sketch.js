@@ -2,8 +2,13 @@
 // grows back to its parent's size. Cells drift, wobble and bounce off one another.
 // R starts again. ?preview cuts by itself (the Playground's front-page tile).
 
-const COLOURS = ['#FF00BF', '#FF6A1A', '#FFE61A', '#2BFF7E'];   // pink, orange, yellow, green
-const SHINE = 0.5;       // strength of the white highlight, 0 to 1
+const GROUND = '#04050F';                 // near-black navy
+// two lights on matte clay: blue-violet from the top left, hot pink from the bottom right
+const COOL = '#2414D2', MID = '#A512E6', WARM = '#F414C4', HOT = '#FF3A98';
+const SHADE = 'rgba(5, 4, 34, ';          // what the forms fall away into at their edges
+const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or pink (+)
+const GRAIN = 0.14;                       // film grain over everything, 0 to 1
+const SHINE = 0.22;      // strength of the soft highlight on the pink side, 0 to 1
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
 const DRIFT = 0.08;      // how hard each cell wanders on its own
@@ -49,20 +54,20 @@ function reset() {
   rest = 50;
 }
 
-// give each cell the colour its nearest neighbours use least, so the same colour rarely touches
+// give each cell the tone its nearest neighbours use least, so pink and blue cells mix
 function paintCells() {
-  const mids = cells.map(c => centroid(c.p)), used = COLOURS.map(() => 0);
+  const mids = cells.map(c => centroid(c.p)), used = TONES.map(() => 0);
   cells.forEach((c, i) => {
     const near = cells.map((o, j) => j).filter(j => j < i)
       .sort((a, b) => dist(mids[i].x, mids[i].y, mids[a].x, mids[a].y) - dist(mids[i].x, mids[i].y, mids[b].x, mids[b].y))
       .slice(0, 4);
     let best = 0, low = Infinity;
-    COLOURS.forEach((col, k) => {
-      const score = near.filter(j => cells[j].colour === col).length * 10 + used[k];
+    TONES.forEach((tone, k) => {
+      const score = near.filter(j => cells[j].tone === tone).length * 10 + used[k];
       if (score < low) { low = score; best = k; }
     });
     used[best]++;
-    c.colour = COLOURS[best];
+    c.tone = TONES[best];
   });
 }
 
@@ -74,7 +79,7 @@ function makeCell(pts, goal, vx = 0, vy = 0) {
     p: pts.map(q => ({ x: q.x, y: q.y })),
     rest: pts.map(q => ({ x: q.x - c.x, y: q.y - c.y })),
     goal, vx, vy, jx: 0, jy: 0,
-    colour: COLOURS[0], heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
+    tone: 0, heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
   };
 }
 
@@ -182,7 +187,7 @@ function divide(c, cut, out) {
     const way = i ? -1 : 1, count = constrain(round(sqrt(c.goal) * 0.3), 20, 64);
     const pts = resample(q, count).map(v => ({ x: v.x + nx * way * 2, y: v.y + ny * way * 2 }));
     const piece = makeCell(pts, c.goal, c.vx + nx * way * KICK, c.vy + ny * way * KICK);
-    piece.colour = c.colour;                   // pieces keep their parent's colour
+    piece.tone = c.tone;                       // pieces keep their parent's tone
     piece.heal = 1;
     piece.pop = 1;
     piece.born = true;                         // its own pulse passes it by
@@ -445,8 +450,8 @@ function draw() {
 }
 
 function paint() {
-  background(0);
-  const g = drawingContext;
+  background(GROUND);
+  const g = drawingContext, lx = 0.76, ly = 0.65;      // the way the pink light travels from
   for (const c of cells) {
     const p = c.p, n = p.length, shape = new Path2D();
     shape.moveTo((p[n - 1].x + p[0].x) / 2, (p[n - 1].y + p[0].y) / 2);
@@ -454,19 +459,42 @@ function paint() {
       const b = p[(i + 1) % n];
       shape.quadraticCurveTo(p[i].x, p[i].y, (p[i].x + b.x) / 2, (p[i].y + b.y) / 2);
     }
-    g.fillStyle = c.colour;
-    g.fill(shape);
-    // soft white light from the top left
-    const m = centroid(p), r = sqrt(abs(area(p)) / PI);
-    const light = g.createRadialGradient(m.x - r * 0.35, m.y - r * 0.4, 0, m.x - r * 0.35, m.y - r * 0.4, r * 1.5);
-    light.addColorStop(0, `rgba(255,255,255,${SHINE})`);
-    light.addColorStop(0.5, `rgba(255,255,255,${SHINE * 0.3})`);
-    light.addColorStop(1, 'rgba(255,255,255,0)');
+    // size the lighting to the cell: half its extent along the light
+    let x = 0, y = 0;
+    for (const q of p) { x += q.x; y += q.y; }
+    x /= n; y /= n;
+    let r = 0, far = 0;
+    for (const q of p) {
+      r = max(r, abs((q.x - x) * lx + (q.y - y) * ly));
+      far = max(far, Math.hypot(q.x - x, q.y - y));
+    }
+    // blue-violet into hot pink across the cell, slid one way or the other by its tone
+    const slide = -c.tone * r * 1.1, ax = x + lx * slide, ay = y + ly * slide;
+    const light = g.createLinearGradient(ax - lx * r * 1.25, ay - ly * r * 1.25, ax + lx * r * 1.25, ay + ly * r * 1.25);
+    light.addColorStop(0, COOL);
+    light.addColorStop(0.36, MID);
+    light.addColorStop(0.62, WARM);
+    light.addColorStop(1, HOT);
     g.fillStyle = light;
+    g.fill(shape);
+    // a soft bloom where the pink light lands
+    const bx = x + lx * r * 0.3, by = y + ly * r * 0.3;
+    const bloom = g.createRadialGradient(bx, by, 0, bx, by, far * 0.9);
+    bloom.addColorStop(0, `rgba(255, 150, 215, ${SHINE})`);
+    bloom.addColorStop(1, 'rgba(255, 150, 215, 0)');
+    g.fillStyle = bloom;
+    g.fill(shape);
+    // matte falloff: the form turns away into dark navy at its edges, deepest on the far side
+    const sx = x + lx * far * 0.22, sy = y + ly * far * 0.22;
+    const shade = g.createRadialGradient(sx, sy, far * 0.3, sx, sy, far * 1.3);
+    shade.addColorStop(0, SHADE + '0)');
+    shade.addColorStop(0.55, SHADE + '0.3)');
+    shade.addColorStop(1, SHADE + '0.92)');
+    g.fillStyle = shade;
     g.fill(shape);
   }
   // the slit opening behind the blade
-  g.strokeStyle = '#000';
+  g.strokeStyle = GROUND;
   g.lineWidth = 4;
   g.lineCap = g.lineJoin = 'round';
   for (const c of cells) if (c.cut) {
@@ -474,4 +502,34 @@ function paint() {
     for (const q of c.cut.path) g.lineTo(q.x, q.y);
     g.stroke();
   }
+  grain(g);
+}
+
+// film grain: one small tile of noise, laid over the picture at a new offset 12 times a second
+let grainTile;
+function grain(g) {
+  if (!GRAIN) return;
+  if (!grainTile) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 256;
+    const t = tile.getContext('2d'), img = t.createImageData(256, 256);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 128 + (Math.random() + Math.random() + Math.random() - 1.5) * 150;
+      img.data[i] = v + (Math.random() - 0.5) * 30;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v + (Math.random() - 0.5) * 30;
+      img.data[i + 3] = 255;
+    }
+    t.putImageData(img, 0, 0);
+    grainTile = g.createPattern(tile, 'repeat');
+  }
+  const k = floor(millis() / 83), ox = (k * 97) % 256, oy = (k * 181) % 256;
+  g.save();
+  g.resetTransform();                        // one grain per screen pixel, whatever the pixel density
+  g.globalCompositeOperation = 'overlay';
+  g.globalAlpha = GRAIN;
+  g.translate(-ox, -oy);
+  g.fillStyle = grainTile;
+  g.fillRect(ox, oy, g.canvas.width, g.canvas.height);
+  g.restore();
 }
