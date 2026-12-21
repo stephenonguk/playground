@@ -2,18 +2,21 @@
 // Press the middle of the board and drag to push it round: it rolls along its length, grips across it, swings
 // round when you push near an end, and coasts a little when you let go. For a moment after a push the middle
 // will not push again (a press there flicks instead), so a trick straight after a push is not eaten by a second
-// push. A board that rolls out of shot cuts straight back to the middle.
+// push. A good push coasts a long way; near the edges of the page it brakes so it stays in shot, and one that
+// still gets out cuts straight back to the middle.
 // The quiver, along the bottom left: every deck stands on end in a row, face to you. Click one and it shoots out
 // of its slot onto the floor, while the one on the floor flies back into its own slot.
 // It opens on the led look, a cold street light; L cycles the others (?look=gel starts on one).
 // From the floor, drag and let go while moving to flick: how fast sets the pop, sideways
 // spins it over its long edge (kickflip / heelflip), up and down spins it
-// flat (shove-it). Or press a tail and angle your finger left or right: the
-// tail pops and the board kickflips (one way) or heelflips (the other). Tap a
-// tail to pop it plain. While it is in the air, click the board to stomp it, like
-// catching a skateboard under your foot. The stomp only works when the board is
-// nearly flat, on its way down and close to the ground, and you only get one
-// try per flick.
+// flat (shove-it). Or press a tail and flick, read along the board, not the screen:
+//   across the board, an arc at the tail the way it should spin: a shove-it
+//   up the board and out to one side (diagonal left / right): a kickflip or a heelflip
+//   round first, then up (or a low diagonal, in between the two): a varial
+//   straight up the board: an ollie. Tap a tail to pop it plain. While it is in the air, click the board to stomp it, like
+// catching a skateboard under your foot. The stomp works from the top of the pop
+// down, with the board within 45 degrees of flat and near the ground. A click
+// while it is still rising is free; otherwise you get one try per flick.
 // Colours and the deck art live in art.js.
 
 // ---------- tuning ----------
@@ -24,28 +27,34 @@ const FOV = 0.62;              // camera field of view, radians
 const TAIL_ZONE = 1.25;        // in deck widths from the middle: past this you are on a tail, before it on the trucks
 const LEAN_TAIL = 14;          // degrees the tail dips while you hold it
 const LEAN_ROLL = 22;          // degrees the board tips sideways while you angle a held tail
-const KICK_ANGLE = 0.55;       // a tail flick this far off the board's length (as sideways share of the flick) is a kickflip
-const TAIL_FLICK = 1.2;
+const TAIL_FLICK = 1.2;        // deck lengths per second: the gentler flick needed to trick from a tail
 const HOLD_FULL = 0.4;         // seconds holding a tail all the way down: that is an impossible (the board wraps round the tail)
 const LEAN_FULL = 38;          // degrees the tail dips when it is fully down
-const VARIAL_GAIN = 2.0;       // from a tail, how much more the cursor's up / down spin counts (a diagonal flick = varial)        // deck lengths per second: the gentler flick needed to trick from a tail
 const POP_MIN = 2.8;           // the lowest pop, in deck lengths per second (a flip still fits in the air time)
-const STOMP_PAD = 0.3;         // how far outside the board (in deck lengths) a click still counts as on it
-const CATCH_TILT = 30;         // degrees off flat the board can be and still be caught
-const CATCH_HEIGHT = 0.6;      // deck lengths above the ground, at most, to catch
+const STOMP_PAD = 0.5;         // how far outside the board (in deck lengths) a click still counts as on it
+const CATCH_TILT = 45;         // degrees off flat the board can be and still be caught
+const CATCH_HEIGHT = 1.0;      // deck lengths above the ground, at most, to catch
+const CATCH_EARLY = 0.6;       // deck lengths per second still rising that counts: a catch right at the top of the pop is fine
 const LAND_TILT = 40;          // landings flatter than this are wheels down and count (stomped or not); steeper is a bail
 const PUSH_GRIP = 16;          // how tightly the board follows a finger pushing it (per second)
-const ROLL_DRAG = 1.7;         // how quickly a rolling board slows along its length (per second): low = it coasts
+const ROLL_DRAG = 0.75;        // how quickly a rolling board slows along its length (per second): low = it coasts
 const SKID_DRAG = 14;          // how quickly sideways sliding dies (the wheels grip across)
 const PUSH_STEER = 9;          // how quickly a pushed board swings round to roll the way you push
 const TOP_SPEED = 5.5;         // deck lengths per second, the fastest a push gets it going
-const PUSH_CARRY = 0.55;       // share of a push's speed the board keeps rolling with when you let go (lower = stops sooner)
+const PUSH_CARRY = 0.85;       // share of a push's speed the board keeps rolling with when you let go (lower = stops sooner)
+const LAND_KEEP = 0.8;         // share of its roll a board keeps through a landing, so it rolls away from a trick
+const EDGE_ZONE = 0.2;         // share of the page, in from each edge, where a rolling board brakes so it stays in shot
+const EDGE_BRAKE = 9;          // how hard it brakes at the very edge (per second)
 const PUSH_COOLDOWN = 0.8;     // seconds after letting go of a push before the middle pushes again (until then a press there flicks)
 const FLY_HOME = 0.5;          // seconds the deck on the floor takes to fly back into its slot when another is picked
 const FLY_OUT = 0.56;          // seconds the picked deck takes to fly out of the quiver and land on the floor
 const MIN_FLICK = 2.0;         // deck lengths per second, below which a release does nothing
 const SPIN_BASE = 2.75, SPIN_GAIN = 0.8;   // a sideways drag spins at base + gain x flick speed past the dead zone (a clean kickflip is a sideways flick of about 7)
-const TAIL_SPIN_BASE = 6, TAIL_SPIN_GAIN = 1.2;   // an angled tail flick spins at base + gain x flick speed (a clean kickflip is a flick of about 3)
+const TAIL_SPIN_BASE = 6, TAIL_SPIN_GAIN = 1.2;
+const SHUV_BASE = 3.6, SHUV_GAIN = 0.5;  // a tail shove spins flat at base + gain x flick speed (radians per second: a clean 180 is a flick of about 3)
+const SHUV_BELOW = 32;         // tail flick angles, degrees up from straight across the board: under this it shoves...
+const FLIP_ABOVE = 26;         // ...over this it flips (so in between, it does both: a varial)...
+const FLIP_UNDER = 76;         // ...and past this it is going straight up the board: no flip, an ollie   // an angled tail flick spins at base + gain x flick speed (a clean kickflip is a flick of about 3)
 const SHADOW_X = 0.2, SHADOW_Y = 0.3;   // which way, and how far, shadows fall per unit of height
 
 // ---------- deck shape, in deck widths (the deck is 1 wide, LW long) ----------
@@ -92,8 +101,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const dead = (v, z) => Math.sign(v) * Math.max(0, Math.abs(v) - z);
 
 const QUERY = new URLSearchParams(location.search), PREVIEW = QUERY.has('preview');   // ?preview: the front-page tile plays itself
-const SHARE = +QUERY.get('share') || (PREVIEW ? 0.15 : DECK_SHARE);   // the front-page tile: half what it was, so there is room to fly   // ?share=0.5 for a close look
-const deckLength = () => clamp(width * SHARE, PREVIEW ? 50 : 110, 900);   // (the small tile may go below the page's minimum)
+const SHARE = +QUERY.get('share') || (PREVIEW ? 0.15 : QUERY.has('folio') ? 0.075 : DECK_SHARE);   // in the slideshow the frame is full screen: half the usual size so there is room to fly   // ?share=0.5 for a close look
+const deckLength = () => clamp(width * SHARE, PREVIEW || QUERY.has('folio') ? 50 : 110, 900);
 
 // ---------- decks ----------
 // the peeps: black decks, built from the board's texture in art.js. (The Ramp deck is out for now: { name: 'ramp' },
@@ -107,7 +116,8 @@ const DECKS = [
   { name: 'chaos', src: 'decks/peep-rainbow.webp', base: [90, 175, 255], pattern: { n: 3, size: 1.25, stagger: 0.1, tilt: 0.3 }, wheel: [[57, 255, 20], [255, 46, 147], [0, 229, 255], [255, 122, 0]], wear: { scuff: 1.3, bald: 6, edge: 1.4, ends: 1.0, scrape: 20, mark: [176, 38, 255] } },
 ];
 let deckIx = Math.max(0, DECKS.findIndex(dk => dk.name === localStorage.getItem('techdeck-deck')));
-const RACK_ON = MODEL && !PREVIEW && window.top === window;
+const RACK_ON = MODEL && !PREVIEW && (window.top === window || QUERY.has('folio'))   // folio: in the portfolio slideshow's frame, the quiver too
+  && !document.documentElement.classList.contains('phone');   // a phone: no quiver, and so no kicker or rail either (BAG_ON)
 const rackLift = DECKS.map(() => ({ y: 0, v: 0 }));
 let rackHover = -1, rackCache = null;
 
@@ -394,6 +404,7 @@ function preload() {
   boardModel = loadModel('model/fingerboard_ramp.obj');
   boardTex = loadImage('model/fingerboard_ramp_tex.png');
   DECKS.forEach(dk => { if (dk.src) dk.img = loadImage(dk.src); });
+  if (BAG_ON) stickerImgs = STICKERS.map(n => loadImage('stickers/' + n + '.webp'));   // for the kicker and rail
 }
 function setup() {
   setLook(lookName);
@@ -433,6 +444,7 @@ function setup() {
   keepPrev();
   showScore();
   bindInput();
+  if (BAG_ON) showBag(); else if (el('bag')) el('bag').remove();
   window.deck = deck;   // handy for poking at in the console
 }
 function windowResized() { resizeCanvas(windowWidth, windowHeight); sizeHud(); rackCache = null; }
@@ -450,12 +462,22 @@ function bindInput() {
     const r = rackAt(e.clientX, e.clientY);
     if (r !== -1) { if (r >= 0) pickDeck(r); press = { ignore: true }; return; }   // the quiver takes its own clicks
     if (fly) { press = { ignore: true }; return; }                                   // and nothing else does while decks fly
+    if (obstaclePressFirst(e)) { press = { ignore: true }; return; }                 // the bag, and dragging what is out of it
+    // on the rail, or just off the kicker: a flick off a tail pops a trick out of it
+    const popper = deck.grind || deck.onKick > 0 || (deck.air && deck.kick && performance.now() - deck.kick < 450) ? zoneAt(e.clientX, e.clientY) : null;
+    if (popper && popper.tail) {
+      press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, t0: performance.now(), flipped: false, hist: [[performance.now(), e.clientX, e.clientY]],
+        tail: true, end: popper.end, popOut: true, board: { x: deck.x, y: deck.y, yaw: deck.yaw, z: deck.z }, path: [[performance.now(), e.clientX, e.clientY]] };
+      return;
+    }
+    if (deck.grind) { press = { ignore: true }; return; }
     if (deck.air) { tryCatch(e.clientX, e.clientY); press = { ignore: true }; return; }
     if (!ready()) { press = { ignore: true }; return; }
     press = { x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, t0: performance.now(), flipped: onBack(), hist: [[performance.now(), e.clientX, e.clientY]] };
     const zone = zoneAt(e.clientX, e.clientY);
     if (zone && zone.tail) {                     // a finger on a tail: it dips, and angling it left / right will kickflip
       press.tail = true; press.end = zone.end;
+      press.board = { x: deck.x, y: deck.y, yaw: deck.yaw, z: deck.z }; press.path = [[performance.now(), e.clientX, e.clientY]];
       deck.grab = { tail: zone.end, lean: 0, held: 0 };
     } else if (zone && pushReady()) {            // a finger on the middle: it pins there and pushes the board round
       // (just after a push it does not: the press is a flick, as if from the floor)
@@ -466,11 +488,18 @@ function bindInput() {
   });
   addEventListener('pointermove', e => {
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.moved = true; pointer.type = e.pointerType;
+    if (obstacleMove(e.clientX, e.clientY)) return;
     if (!press || press.ignore) return;
     const now = performance.now();
     press.cx = e.clientX; press.cy = e.clientY;
     press.hist.push([now, e.clientX, e.clientY]);
-    if (press.tail && deck.grab) deck.grab.lean = clamp((e.clientX - press.x) / (0.7 * deckLength()), -1, 1);
+    if (press.tail) {
+      if (press.path.length < 240) press.path.push([now, e.clientX, e.clientY]);
+      if (deck.grab) {                           // the board tips toward the side the finger moves to, across the board
+        const c0 = boardUV(press, press.x, press.y), c1 = boardUV(press, e.clientX, e.clientY);
+        deck.grab.lean = clamp(-(c1[1] - c0[1]) / (0.4 * deckLength()), -1, 1);
+      }
+    }
     if (press.push && deck.push) {               // where the finger is on the floor, and how fast it is going
       const P = deck.push, g = unproject(e.clientX, e.clientY, deck.z), dt = Math.max(0.008, (now - P.t) / 1000);
       P.fvx += ((g[0] - P.fx) / dt - P.fvx) * 0.5; P.fvy += ((g[1] - P.fy) / dt - P.fvy) * 0.5;
@@ -478,11 +507,16 @@ function bindInput() {
     }
     while (press.hist.length > 2 && now - press.hist[0][0] > 140) press.hist.shift();
   });
-  const release = () => {
+  const release = e => {
+    if (e && obstacleRelease(e.clientX, e.clientY)) { press = null; return; }
     const p = press; press = null;
     const held = deck.grab ? deck.grab.held || 0 : 0;
     deck.grab = null; deck.push = null;
     if (!p || p.ignore) return;
+    if (p.popOut) {                             // off the rail or the kicker: a flick is a trick out, a tap an ollie out
+      if (!deck.grind && deck.air && !(deck.kick && performance.now() - deck.kick < 800)) return;   // (too late: it already dropped off)
+      if (deck.grind) { deck.afterGrind = deck.grind.name; deck.grind = null; deck.offRail = performance.now(); }
+    }
     const now = performance.now(), h = p.hist, a = h[0], b = h[h.length - 1];
     if (p.flipped && now - p.t0 < 350 && Math.hypot(p.cx - p.x, p.cy - p.y) < 10) { bop(); return; }   // a quick tap on a board lying on its back
     if (p.push) {                               // letting go of a push: it rolls on, slower, and the middle rests a moment
@@ -492,16 +526,17 @@ function bindInput() {
     }
     if (now - b[0] > 70 || h.length < 2) {      // stopped before letting go: no flick (a tap on a tail pops it, held right down it is an impossible)
       if (p.flipped) { bop(); return; }
-      if (p.tail) { if (held >= HOLD_FULL) flick(0, 0, 0, true, p.end, held); else ollie(p.end); }
+      if (p.tail) { if (held >= HOLD_FULL) flick(0, 0, 0, true, p.end, held); else if (!p.popOut || !deck.kick) ollie(p.end); }
       return;
     }
     const dt = Math.max(16, b[0] - a[0]) / 1000;
-    const launched = flick((b[1] - a[1]) / dt, (b[2] - a[2]) / dt, p.tail ? TAIL_FLICK : MIN_FLICK, p.tail, p.end, held);
+    const vx = (b[1] - a[1]) / dt, vy = (b[2] - a[2]) / dt;
+    const launched = flick(vx, vy, p.tail ? TAIL_FLICK : MIN_FLICK, p.tail, p.end, held, false, p.tail ? tailSpin(p, Math.hypot(vx, vy) / deckLength()) : null);
     if (!launched && p.flipped) bop();
-    else if (!launched && p.tail) ollie(p.end);
+    else if (!launched && p.tail && (!p.popOut || !deck.kick)) ollie(p.end);
   };
   addEventListener('pointerup', release);
-  addEventListener('pointercancel', () => { press = null; deck.grab = null; deck.push = null; });
+  addEventListener('pointercancel', () => { press = null; deck.grab = null; deck.push = null; if (obDrag) obstacleRelease(-1e4, -1e4); });
   addEventListener('blur', () => { press = null; deck.grab = null; deck.push = null; });
   addEventListener('keydown', e => {
     if ((e.key === 'r' || e.key === 'R') && !fly) reset();
@@ -513,7 +548,7 @@ const pushReady = () => performance.now() >= pushReadyAt;
 
 // back to the middle, at rest: a hard cut with a quick scale push (R, or the board leaving the shot)
 function reset() {
-  Object.assign(deck, { grab: null, push: null, lR: 0, lP: 0, flex: 0, flexV: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  Object.assign(deck, { grind: null, afterGrind: null, kick: 0, onKick: 0, grab: null, push: null, lR: 0, lP: 0, flex: 0, flexV: 0, x: 0, y: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   deck.z = restHeight();
   keepPrev();
   if (press) press = { ignore: true };   // a finger still down lets go of it
@@ -532,7 +567,7 @@ function flightTime(vz, rr, ry, rp = 0) {
   return t;
 }
 
-function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held = 0, perfect = false) {
+function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held = 0, perfect = false, spin = null) {
   const d = deck, L = deckLength();
   const ax = pxVx / L, ay = pxVy / L, sp = Math.hypot(ax, ay);
   const impossible = fromTail && held >= HOLD_FULL;
@@ -546,11 +581,8 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   // same result, so it can be learnt. Only the front-page preview (perfect) still snaps to whole turns.
   const dx = dead(ax, 1.2);
   let wr = clamp(Math.sign(dx) * (SPIN_BASE * Math.min(1, Math.abs(dx) / 1.5) + SPIN_GAIN * Math.abs(dx)), -16, 16);   // radians per second
-  const wy = clamp(1.1 * (fromTail ? VARIAL_GAIN : 1) * dead(ay, 1.2), -13, 13);
-  if (fromTail && Math.abs(ax) > KICK_ANGLE * sp) {                         // angled off a tail: the kick spins it, harder flick = more spin
-    const kick = TAIL_SPIN_BASE + TAIL_SPIN_GAIN * sp;
-    if (Math.abs(wr) < kick) wr = Math.sign(ax) * kick;
-  }
+  let wy = clamp(1.1 * dead(ay, 1.2), -13, 13);
+  if (spin) { wr = spin.wr; wy = spin.wy; }             // off a tail: the gesture, read along the board (tailSpin)
   const pitchTurns = impossible ? end : 0;           // fully down on the tail: the board wraps round it (kept as a set move)
   let air = 2 * vz / GRAVITY, rr = wr, ry = wy, rp = 0;
   if (perfect) {                                     // the preview: snap to whole turns, fitted to the flight
@@ -568,6 +600,38 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
   d.wr = rr; d.wy = ry; d.wp = rp;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.pitch0 = d.pitch; d.planRoll = 0; d.planYaw = 0; d.planPitch = pitchTurns; d.flipped = true;
   return true;
+}
+
+// a screen point in the held board's own terms: [along (toward the far end from the tail you hold), across]
+function boardUV(p, px, py) {
+  const B = p.board, g = unproject(px, py, B.z), rx = g[0] - B.x, ry = g[1] - B.y, cs = Math.cos(B.yaw), sn = Math.sin(B.yaw);
+  return [-p.end * (rx * cs + ry * sn), -rx * sn + ry * cs];
+}
+
+// What a flick off a tail does, from the shape of the gesture on the board (not on the screen):
+//   across the board (an arc at the tail): shove-it, spinning the way the tail was pushed
+//   up the board and out to a side (diagonal): kickflip one side, heelflip the other
+//   round then up, or a low diagonal in between: both, a varial (shove and flip turning together)
+//   straight up the board: no spin, an ollie
+function tailSpin(p, sp) {
+  const L = deckLength(), uv = p.path.map(q => [q[0]].concat(boardUV(p, q[1], q[2])));
+  const last = uv[uv.length - 1];
+  let k = uv.length - 2; while (k > 0 && last[0] - uv[k][0] < 90) k--;          // how it finished: the last 90ms
+  const late = [last[1] - uv[Math.max(0, k)][1], last[2] - uv[Math.max(0, k)][2]];
+  let total = 0, run = 0, m = 1;                                                 // how it started: the first 45% of the stroke
+  for (let i = 1; i < uv.length; i++) total += Math.hypot(uv[i][1] - uv[i - 1][1], uv[i][2] - uv[i - 1][2]);
+  for (m = 1; m < uv.length - 1; m++) { run += Math.hypot(uv[m][1] - uv[m - 1][1], uv[m][2] - uv[m - 1][2]); if (run >= 0.45 * total) break; }
+  const early = [uv[m][1] - uv[0][1], uv[m][2] - uv[0][2]];
+  const ang = v => Math.atan2(Math.max(0, v[0]), Math.abs(v[1]) + 1e-6) * 180 / Math.PI;   // 0 = straight across, 90 = straight up the board
+  const tl = ang(late), te = ang(early);
+  let shove = tl < SHUV_BELOW, flip = tl > FLIP_ABOVE && tl < FLIP_UNDER, side = Math.sign(late[1]) || 1, shoveSide = side;
+  const curved = te < SHUV_BELOW && tl >= SHUV_BELOW && Math.hypot(early[0], early[1]) > 0.12 * L;   // went round across the board, then up it
+  if (curved) { shove = true; flip = true; shoveSide = Math.sign(early[1]) || 1; }
+  const wy = shove ? Math.sign(p.end * shoveSide) * (SHUV_BASE + SHUV_GAIN * sp) : 0;    // the tail goes the way it was pushed
+  const kick = TAIL_SPIN_BASE + TAIL_SPIN_GAIN * sp;
+  // the flip: off the side the finger leaves by; turning with the shove when both (a varial, not a hardflip)
+  const wr = !flip ? 0 : shove ? Math.sign(wy) * kick : -side * kick;
+  return { wr: clamp(wr, -16, 16), wy: clamp(wy, -13, 13) };
 }
 
 // the nose is the +length end of the deck. Popping the nose is a nollie; rolling tail-first when you pop is fakie
@@ -602,7 +666,7 @@ function ollie(end) {
   setStance(true, end);
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI + end * 0.3; d.lR = d.lP = 0;
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = true; d.bop = false;
-  d.vz = 3.4 * L; d.vx *= 0.4; d.vy *= 0.4; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
+  d.vz = 3.4 * L; d.vx *= 0.85; d.vy *= 0.85; d.wr = 0; d.wy = 0; d.wp = end * 1.5;
   d.roll0 = d.roll; d.yaw0 = d.yaw; d.planRoll = 0; d.planYaw = 0; d.planPitch = 0; d.flipped = false;
 }
 
@@ -656,15 +720,16 @@ function zoneAt(px, py) {
 function tryCatch(px, py) {
   const d = deck; if (!d.air || d.tried) return;
   if (px !== undefined && !overBoard(px, py)) return;   // missed the board: nothing happens, try again
-  d.tried = true;
   const L = deckLength(), W = L / LW, M = rot(d.yaw, d.pitch, d.roll);
   const clear = d.z + lowest(M, W), nz = M[8];
-  if (d.vz < 0 && nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * L) {
+  if (d.vz > CATCH_EARLY * L) { flash('too early', 'meh'); return; }   // still going up: say so, but it doesn't use up the try
+  d.tried = true;
+  if (nz > Math.cos(CATCH_TILT * Math.PI / 180) && clear < CATCH_HEIGHT * L) {
     d.catch = true;
     d.vz = Math.min(d.vz, -3.2 * L);    // the foot pushes it down: it plants instead of bouncing
     d.flexV += FLEX_STOMP;              // the foot comes down: the deck starts to bow
   } else {
-    flash(nz <= 0 ? 'grip side down' : nz <= Math.cos(CATCH_TILT * Math.PI / 180) ? 'not flat yet' : d.vz >= 0 ? 'too early' : 'mistimed', 'meh');
+    flash(nz <= 0 ? 'grip side down' : nz <= Math.cos(CATCH_TILT * Math.PI / 180) ? 'not flat yet' : 'mistimed', 'meh');
   }
 }
 
@@ -692,6 +757,7 @@ function pushBoard(d, dt, L, W, cs, sn, flipped) {
 function step(dt) {
   keepPrev();
   const d = deck, L = deckLength(), W = L / LW, g = GRAVITY * L;
+  if (d.grind) { d.flexV += (-FLEX_K * d.flex - FLEX_C * d.flexV) * dt; d.flex += d.flexV * dt; grindStep(d, dt, L, W); if (outOfShot(d, L)) reset(); return; }   // on the rail: it carries the board
   d.vz -= g * dt;
   d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
   d.yaw += d.wy * dt; d.pitch += d.wp * dt; d.roll += d.wr * dt;
@@ -709,14 +775,17 @@ function step(dt) {
   d.lP += (leanP - d.lP) * Math.min(1, 18 * dt);
 
   const flatten = (k, c, spin) => {
-    const tr = Math.round(d.roll / spin) * spin + (spin === Math.PI ? d.lR : 0), tp = Math.round(d.pitch / spin) * spin + (spin === Math.PI ? d.lP : 0);
+    const tr = Math.round(d.roll / spin) * spin + (spin === Math.PI ? d.lR + (d.sR || 0) : 0), tp = Math.round(d.pitch / spin) * spin + (spin === Math.PI ? d.lP + (d.sP || 0) : 0);
     d.wr += (k * (tr - d.roll) - c * d.wr) * dt;
     d.wp += (k * (tp - d.pitch) - c * d.wp) * dt;
   };
   if (d.catch) { flatten(900, 60, TWO_PI_); d.wy *= Math.exp(-5 * dt); }
   else if (d.ollie && d.air) d.wp += (70 * (Math.round(d.pitch / Math.PI) * Math.PI - d.pitch) - 8 * d.wp) * dt;   // the pop rocks it level
 
-  const M = rot(d.yaw, d.pitch, d.roll), clear = d.z + lowest(M, W);
+  if (BAG_ON && railCatch(d, L, W)) return;                  // came down on the rail: a grind
+  if (BAG_ON) railWalls(d, L, W);
+  const onKick = BAG_ON && obst.kicker ? kickerStep(d, dt, L, W) : null, base = onKick ? onKick.z : 0;   // the kicker raises the floor under it
+  const M = rot(d.yaw, d.pitch, d.roll), clear = d.z + lowest(M, W) - base;
   let touching = false;
   if (clear <= 0 && !(d.air && d.vz > 0)) {     // (no ground on the way up: the spin can swing a corner low)
     d.z -= clear; touching = true;
@@ -724,11 +793,12 @@ function step(dt) {
       if (d.air) { d.air = false; d.ollie = false; landed(M[8]); }
       const hit = -d.vz;
       d.vz = hit > 0.35 * L ? hit * (d.catch ? 0.05 : 0.22) : 0;
-      if (hit > 0.35 * L) { d.vx *= 0.35; d.vy *= 0.35; }   // wheels bite on a real landing, no sliding
+      if (hit > 0.35 * L) { d.vx *= LAND_KEEP; d.vy *= LAND_KEEP; }   // wheels bite on a real landing, but it rolls on
       d.wr *= 0.6; d.wp *= 0.6;
       if (!d.catch && hit > 0.6 * L) { d.wr += (Math.random() - 0.5) * 5; d.wp += (Math.random() - 0.5) * 5; }
     }
   }
+  if (BAG_ON && obst.kicker) kickerRide(d, onKick, 0, L, touching);
   if (!d.catch && !d.air && clear < 0.28 * W) flatten(340, 38, Math.PI);   // a board on the ground settles flat, either way up (no rocking)
   if (touching) {
     if (flipped < 0) {                           // grip down: no wheels, it just scrubs to a stop
@@ -740,11 +810,26 @@ function step(dt) {
       d.wy *= Math.exp(-6 * dt);
     }
     if (d.push && !d.air) pushBoard(d, dt, L, W, cs, sn, flipped);
+    else if (!d.push) edgeBrake(d, dt, L);
     d.settle = Math.abs(d.vz) < 0.2 * L ? d.settle + dt : 0;
     if (d.catch && d.settle > 0.15) d.catch = false;          // planted and still: an ordinary board again (a held tail dips)
   } else d.settle = 0;
 
   if (outOfShot(d, L)) reset();
+}
+
+// a rolling board heading for an edge of the page brakes as it gets close, harder the closer, so a good push
+// coasts a long way but comes to rest in shot (the cut back to the middle is only for what still gets out)
+function edgeBrake(d, dt, L) {
+  const sp = Math.hypot(d.vx, d.vy); if (sp < 0.05 * L) return;
+  const z = Math.max(restHeight(), d.z), s = project(d.x, d.y, z), h = reach(d.x, d.y, d.yaw, L, z);
+  const ahead = project(d.x + d.vx / sp * 0.1 * L, d.y + d.vy / sp * 0.1 * L, z), mx = ahead[0] - s[0], my = ahead[1] - s[1];
+  let pen = 0;
+  const zx = EDGE_ZONE * width, zy = EDGE_ZONE * height;
+  if (mx > 0) pen = Math.max(pen, 1 - (width - s[0] - h[0]) / zx); else if (mx < 0) pen = Math.max(pen, 1 - (s[0] - h[0]) / zx);
+  if (my > 0) pen = Math.max(pen, 1 - (height - s[1] - h[1]) / zy); else if (my < 0) pen = Math.max(pen, 1 - (s[1] - h[1]) / zy);
+  pen = clamp(pen, 0, 1); if (!pen) return;
+  const f = Math.exp(-EDGE_BRAKE * pen * pen * dt); d.vx *= f; d.vy *= f;
 }
 
 // out of shot: once the whole board is off the page (or it has stopped with its middle off it), cut it back to the
@@ -769,21 +854,26 @@ function landed(nz) {
   if (d.drop) { d.drop = false; return; }                    // a new deck landing from the quiver: not a trick
   if (PREVIEW) return;
   if (d.bop) { d.bop = false; if (wheelsDown) flash('flipped back', 'good'); return; }   // not a trick: no streak either way
+  const grind = d.afterGrind, kicked = d.kick; d.afterGrind = null; d.kick = 0;   // off the rail, or off the kicker
   // what it actually did in the air (no plan: the spin is real)
   const t = (d.roll - d.roll0) / TWO_PI_, startOver = Math.abs(Math.round(d.roll0 / Math.PI)) % 2 === 1;
   const nr = d.flipped ? Math.round(t * 2) / 2 : 0, ny = d.flipped ? Math.round((d.yaw - d.yaw0) / Math.PI) : 0, np = d.planPitch;
-  if (!nr && !ny && !np) {                                   // a plain ollie: nice, but it does not count towards the streak
-    if (d.catch || wheelsDown) flash(withStance('ollie'), 'good');
+  if (!nr && !ny && !np && !grind) {                         // a plain ollie (or air off the kicker): nice, but it does not count towards the streak
+    if (d.catch || wheelsDown) flash(kicked ? 'air' : withStance('ollie'), 'good');
     else { flash('bail', 'bad'); streak = 0; showScore(); }
     return;
   }
   if (d.catch || wheelsDown) {                               // stomped, or just landed wheels down: both count
     streak++;
     if (streak > best) { best = streak; localStorage.setItem('techdeck-best', best); }
-    flash(withStance(trickName(nr, ny, np)) + (d.catch ? ' · clean' : '') + (HYPE[streak] ? ' · ' + HYPE[streak] : ''), 'good');
+    const trick = nr || ny || np ? withStance(trickName(nr, ny, np)) : '';
+    const said = (grind ? grind + (trick ? ' · ' + trick + ' out' : '') : trick) + (HYPE[streak] ? ' · ' + HYPE[streak] : '');
+    if (d.catch) flash(said, 'stomp', 'Stomped');               // caught under the foot: its own big call, not a footnote
+    else flash(said, 'good');
   } else {                                                   // came down on its side or grip down: say which way to adjust
     const off = startOver ? 0.5 : 0, aim = Math.max(Math.round(Math.abs(t) - off) + off, off || 1), short = Math.abs(t) < aim;   // nearest landable spin, at least one flip
     streak = 0;
+    if (grind && !nr) { flash('bailed the ' + grind.split(' to ').pop(), 'bad'); showScore(); return; }
     flash(nz < -0.5 ? 'grip down · ' + (short ? 'flick harder' : 'flick softer') : 'on its side · ' + (short ? 'flick harder' : 'flick softer'), 'bad');
   }
   showScore();
@@ -810,11 +900,14 @@ function showScore() {
   el('streak').textContent = String(streak).padStart(2, '0');
   el('best').textContent = String(best).padStart(2, '0');
 }
-function flash(text, kind) {
+function flash(text, kind, big) {
   const m = el('msg');
-  m.textContent = text; m.className = 'ui show ' + kind;
+  if (big) { const b = document.createElement('b'); b.textContent = big; m.replaceChildren(b, document.createTextNode(text)); }
+  else m.textContent = text;
+  m.className = 'ui ' + kind; void m.offsetWidth;             // restart the pop if one is still showing
+  m.className = 'ui show ' + kind;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, 1300);
+  flashTimer = setTimeout(() => { m.className = 'ui ' + kind; }, big ? 1800 : 1300);
 }
 let aimDrawn = false;
 function drawAim() {
@@ -824,7 +917,9 @@ function drawAim() {
   if (!show) return;
   hudCtx.strokeStyle = hudCtx.fillStyle = LOOK.ink === 'light' ? 'rgba(240,238,232,0.45)' : 'rgba(12,10,8,0.35)';
   hudCtx.lineWidth = 2; hudCtx.setLineDash([2, 6]); hudCtx.lineCap = 'round';
-  hudCtx.beginPath(); hudCtx.moveTo(press.x, press.y); hudCtx.lineTo(press.cx, press.cy); hudCtx.stroke();
+  hudCtx.beginPath(); hudCtx.moveTo(press.x, press.y);
+  if (press.path) for (const q of press.path) hudCtx.lineTo(q[1], q[2]); else hudCtx.lineTo(press.cx, press.cy);   // off a tail the gesture's shape matters, so the line follows it
+  hudCtx.stroke();
   hudCtx.setLineDash([]);
   hudCtx.beginPath(); hudCtx.arc(press.x, press.y, 4, 0, TWO_PI_); hudCtx.fill();
 }
@@ -1052,7 +1147,7 @@ function pickDeck(i) {
     next: { ix: i, from: slotPose(i, rackLift[i].y), to: [x, y, restHeight() + FLY_DROP * L], yaw, swapped: false },
   };
   // the physics waits, out of sight and at rest, where the new deck will land
-  Object.assign(d, { grab: null, push: null, lR: 0, lP: 0, flex: 0, flexV: 0, x, y, z: restHeight(), vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
+  Object.assign(d, { grind: null, afterGrind: null, kick: 0, onKick: 0, grab: null, push: null, lR: 0, lP: 0, flex: 0, flexV: 0, x, y, z: restHeight(), vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, wy: 0, wp: 0, wr: 0, air: false, catch: false, tried: false, settle: 1 });
   keepPrev();
   backIx = deckIx; backAt = now + FLY_HOME * 1000;                // the old deck cuts into its slot when it gets there
   deckIx = i;
@@ -1193,11 +1288,15 @@ function draw() {
   if (!PREVIEW && (pointer.moved || deck.air || fly || frameCount % 6 === 0)) {   // the hand cursor: test the board only when something changed
     pointer.moved = false;
     let cur = '';
+    const overOb = BAG_ON && !obDrag ? obstacleAt(pointer.x, pointer.y) : null;
     if (fly) cur = '';
+    else if (obDrag) cur = 'grabbing';
     else if (overRack !== -1) cur = overRack >= 0 ? 'pointer' : '';
+    else if (deck.grind) { const z = zoneAt(pointer.x, pointer.y); cur = z && z.tail ? 'pointer' : ''; }
     else if (deck.air) cur = !deck.tried && overBoard(pointer.x, pointer.y) ? 'pointer' : '';
     else if (deck.push) cur = 'grabbing';
     else if (ready()) { const z = zoneAt(pointer.x, pointer.y); if (z) cur = z.tail ? 'pointer' : pushReady() ? 'grab' : ''; }
+    if (!cur && overOb && !deck.air) cur = 'grab';
     if (cur !== lastCursor) { document.documentElement.style.cursor = cur; lastCursor = cur; }
   }
   if (RACK_ON) bakeRack();
@@ -1214,6 +1313,7 @@ function draw() {
   const onFloor = !fly || fly.landed, flying = fly ? flyers(performance.now()) : [];
   if (onFloor) drawShadow(d, M, W);
   for (const f of flying) drawShadow({ x: f.p[0], y: f.p[1], z: f.p[2] }, f.M, W * f.s, clamp(1.8 - f.p[2] / L, 0, 1));
+  if (BAG_ON) { keepObstaclesInShot(); drawObstacles(); }
 
   if (MODEL) {                // (the board's colour and shading are baked into its texture)
     if (onFloor) {
