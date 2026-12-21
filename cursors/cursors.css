@@ -58,3 +58,6 @@ canvas { display: block; touch-action: none; outline: none; cursor: none; user-s
   .panel { top: auto; bottom: calc(16px + env(safe-area-inset-bottom)); left: 16px; right: 16px; width: auto; }
   .panel-body { max-height: 52dvh; }
 }
+
+/* og version: controls panel and Reset button hidden (still in the page; delete this rule to bring them back) */
+.panel, .scene-reset { display: none !important; }
