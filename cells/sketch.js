@@ -7,6 +7,7 @@ const GROUND = '#04050F';                 // near-black navy
 const COOL = '#2414D2', MID = '#A512E6', WARM = '#F414C4', HOT = '#FF3A98';
 const SHADE = 'rgba(5, 4, 34, ';          // what the forms fall away into at their edges
 const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or pink (+)
+const ROUGH = 0.3;                        // rough clay surface on the cells, 0 to 1
 const GRAIN = 0.14;                       // film grain over everything, 0 to 1
 const SHINE = 0.22;      // strength of the soft highlight on the pink side, 0 to 1
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
@@ -492,6 +493,17 @@ function paint() {
     shade.addColorStop(1, SHADE + '0.92)');
     g.fillStyle = shade;
     g.fill(shape);
+    // rough surface, pinned to the cell so it travels with it
+    if (ROUGH) {
+      const skin = roughSkin(g);
+      skin.setTransform(new DOMMatrix().translate(x + c.seed, y + c.seed * 0.37));
+      g.globalCompositeOperation = 'overlay';
+      g.globalAlpha = ROUGH;
+      g.fillStyle = skin;
+      g.fill(shape);
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
+    }
   }
   // the slit opening behind the blade
   g.strokeStyle = GROUND;
@@ -503,6 +515,32 @@ function paint() {
     g.stroke();
   }
   grain(g);
+}
+
+// the rough skin: a tile of soft blotches with a finer pitting on top, which repeats without a seam
+let skinTile;
+function roughSkin(g) {
+  if (skinTile) return skinTile;
+  const N = 256, tile = document.createElement('canvas');
+  tile.width = tile.height = N;
+  const t = tile.getContext('2d'), img = t.createImageData(N, N);
+  const layer = cellsAcross => {
+    const v = Array.from({ length: cellsAcross * cellsAcross }, () => Math.random());
+    return (px, py) => {
+      const fx = px / N * cellsAcross, fy = py / N * cellsAcross, x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const u = fx - x0, w = fy - y0, su = u * u * (3 - 2 * u), sw = w * w * (3 - 2 * w);
+      const at = (i, j) => v[(j % cellsAcross) * cellsAcross + (i % cellsAcross)];
+      return (at(x0, y0) * (1 - su) + at(x0 + 1, y0) * su) * (1 - sw) + (at(x0, y0 + 1) * (1 - su) + at(x0 + 1, y0 + 1) * su) * sw;
+    };
+  };
+  const blotch = layer(10), lump = layer(28), pit = layer(90);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const v = 128 + (blotch(x, y) - 0.5) * 70 + (lump(x, y) - 0.5) * 90 + (pit(x, y) - 0.5) * 110, i = (y * N + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  t.putImageData(img, 0, 0);
+  return skinTile = g.createPattern(tile, 'repeat');
 }
 
 // film grain: one small tile of noise, laid over the picture at a new offset 12 times a second
