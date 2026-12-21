@@ -8,11 +8,11 @@ const COOL = '#2414D2', MID = '#A512E6', WARM = '#F414C4', HOT = '#FF3A98';
 const SHADE = 'rgba(5, 4, 34, ';          // what the forms fall away into at their edges
 const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or pink (+)
 const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
-const DIM = 0.5;                          // how far the farthest cells sink into the dark, 0 to 1
+const DIM = 0.3;                          // how far the farthest cells sink into the dark, 0 to 1
 const SHADOW = 0.85;                      // strength of the shadow a near cell casts on the ones behind
 const ROUGH = 0.3;                        // rough clay surface on the cells, 0 to 1
 const GRAIN = 0.14;                       // film grain over everything, 0 to 1
-const SHINE = 0.22;      // strength of the soft highlight on the pink side, 0 to 1
+const SHINE = 0.32;      // strength of the soft highlight on the pink side, 0 to 1
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
 const DRIFT = 0.08;      // how hard each cell wanders on its own
@@ -543,8 +543,8 @@ function paint() {
     // ... and farther cells sink into the dark all over
     const sink = (1 - z) * DIM;
     shade.addColorStop(0, SHADE + sink + ')');
-    shade.addColorStop(0.55, SHADE + (sink + (1 - sink) * 0.3) + ')');
-    shade.addColorStop(1, SHADE + (sink + (1 - sink) * 0.92) + ')');
+    shade.addColorStop(0.55, SHADE + (sink + (1 - sink) * 0.2) + ')');
+    shade.addColorStop(1, SHADE + (sink + (1 - sink) * 0.78) + ')');
     g.fillStyle = shade;
     g.fill(shape);
     // rough surface, pinned to the cell so it travels with it
