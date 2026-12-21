@@ -405,7 +405,7 @@ function preload() {
   boardTex = loadImage('model/fingerboard_ramp_tex.png');
   DECKS.forEach(dk => { if (dk.src) dk.img = loadImage(dk.src); });
   clientImgs = ['clients-a', 'clients-b'].map(n => loadImage('stickers/' + n + '.webp'));   // the client list, as stickers
-  lotImgs = Array.from({ length: 9 }, (_, i) => loadImage('lots/lot' + (i + 1) + '.webp'));   // Lots, season 1
+  lotImgs = Array.from({ length: 8 }, (_, i) => loadImage('lots/lot' + (i + 1) + '.webp'));   // Lots, season 1
   faceImgs = Array.from({ length: FACE_COUNT }, (_, i) => loadImage('faces/f' + String(i + 1).padStart(2, '0') + '.webp'));   // the old stickers on the floor
   if (BAG_ON) stickerImgs = STICKERS.map(n => loadImage('stickers/' + n + '.webp'));   // for the kicker and rail
 }

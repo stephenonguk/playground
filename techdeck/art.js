@@ -316,12 +316,12 @@ function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   // every picture goes down once, never twice: the big ones first (they are the hardest to fit), then the little faces
   const shuf = a => a.map(v => [rnd(), v]).sort((u, w) => u[0] - w[0]).map(u => u[1]);
-  const few = (arr, keep) => shuf(arr).slice(0, Math.max(1, Math.round(arr.length * keep))), KEEP = 0.25;   // a light sprinkle: a quarter of them
+  const few = (arr, keep, extra = 0) => shuf(arr).slice(0, Math.max(1, Math.round(arr.length * keep)) + extra), KEEP = 0.25;   // a light sprinkle: a quarter of them
   const WIDE = FOLIO ? 2.6 : 1;
-  const items = [...few(lots, KEEP).map(img => ({ img, kind: 'lot' })), ...few(clients, KEEP).map(img => ({ img, kind: 'client' })), ...few(faces, KEEP).map(img => ({ img, kind: 'face' }))], placed = [];
+  const items = [...few(lots, KEEP).map(img => ({ img, kind: 'lot' })), ...few(clients, KEEP).map(img => ({ img, kind: 'client' })), ...few(faces, KEEP, 8).map(img => ({ img, kind: 'face' }))], placed = [];
   x.imageSmoothingQuality = 'high';
   for (let n = 0, tries = 0; n < items.length && tries < 20000; tries++) {
-    const item = items[n], mult = item.kind === 'client' ? 1.5 : item.kind === 'lot' ? 1.3 : 1;
+    const item = items[n], mult = item.kind === 'client' ? 1.5 : item.kind === 'lot' ? 1.15 : 1;
     const px = (rnd() - 0.5) * Math.min(8.4 * WIDE, A.w - 0.8), py = (rnd() - 0.5) * Math.min(6.4 * WIDE, A.h - 0.8), size = (STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4)) * (FOLIO ? 1.9 : 1);
     if (Math.hypot(px, py * 1.1) < 0.62) continue;                                    // keep the middle clear: that is where the deck plays
     if (placed.some(q => Math.hypot(q[0] - px, (q[1] - py) * 1.2) < 0.5 * (q[2] + size * mult) * 0.92)) continue;   // hardly any overlap
@@ -329,7 +329,8 @@ function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the
     const S = Math.round(size * mult * A.px);
     let cut;
     if (item.kind === 'lot') {                                                       // a Lots card: a square sticker with rounded corners
-      cut = scratch(S, S); cut.getContext('2d').drawImage(item.img.canvas, 0, 0, S, S);
+      const src = item.img.canvas, f = Math.min(S / src.width, S / src.height);       // just the building: fit it in the square, its own outline becomes the die-cut
+      cut = scratch(S, S); cut.getContext('2d').drawImage(src, (S - src.width * f) / 2, (S - src.height * f) / 2, src.width * f, src.height * f);
     } else if (item.kind === 'client') {                                             // a logo sticker: fit it in the square, its own outline is the die-cut
       const src = item.img.canvas, f = Math.min(S / src.width, S / src.height);
       cut = scratch(S, S); cut.getContext('2d').drawImage(src, (S - src.width * f) / 2, (S - src.height * f) / 2, src.width * f, src.height * f);
