@@ -12,6 +12,7 @@
 //
 // Settings (kept in the address): ?bg ?fill ?line ?mine (colours, hex without the #) ?size ?amount ?grow ?blast
 // ?gravity ?bounce ?spin ?refill.  ?preview plays itself in the reel's timing (front-page tile).
+// Hold the click after the burst and they're pulled to your cursor: drag them around, let go and they fall.
 // Reset (the floor drops, then it regrows): the on-screen Reset button, a double-click or double-tap, or R.
 // Keys: H hides the buttons and panel, Space bursts at your cursor.  Test hook: window.cb
 (function () {
@@ -26,14 +27,14 @@
   // ---------- the settings ----------
   const DEFAULT = {
     bg: '#E4F222', fill: '#FFFFFF', line: '#000000', mine: '#000000',   // ground: Ramp Solar (the reel's green was #43F78F)
-    size: 1,        // × the base cursor length (6% of a screen unit, 30 to 90 px; the reel's were 9.9%)
-    amount: 0.45,   // how much of the screen the ball covers when it's full (the reel's was 0.4)
-    grow: 2.4,      // seconds to grow to full
-    blast: 1,       // × 2 screen units a second out from the click
-    gravity: 1,     // × 9 screen units a second²
-    bounce: 0.12,   // off the walls, floor and ceiling
-    spin: 0,        // the most spin a blast gives a cursor, °/s (the reel keeps their angles)
-    refill: 3,      // seconds after they settle before the floor drops (0: never)
+    size: 0.7,        // × the base cursor length (6% of a screen unit, 30 to 90 px; the reel's were 9.9%)
+    amount: 0.28,   // how much of the screen the ball covers when it's full (the reel's was 0.4)
+    grow: 1.8,      // seconds to grow to full
+    blast: 0.65,       // × 2 screen units a second out from the click
+    gravity: 1.2,     // × 9 screen units a second²
+    bounce: 0.06,   // off the walls, floor and ceiling
+    spin: 70,        // the most spin a blast gives a cursor, °/s (the reel keeps their angles)
+    refill: 2.1,      // seconds after they settle before the floor drops (0: never)
   };
   const S = Object.assign({}, DEFAULT);
   const isHex = (v) => /^#?[0-9a-f]{6}$/i.test(String(v));
@@ -61,6 +62,7 @@
   const STEP = 1 / 180, ITER = 3;             // physics steps and passes over the contacts per step
   const WALL_GRIP = 0.5, GRIP = 0.1, REST = 0.35;   // friction on the walls and between cursors; a touching cursor
                                                   // slower than REST × one step of gravity stops (low, so the pile slumps flat)
+  const HOLD = 40, HOLD_DAMP = 6;             // holding the click: pull to your cursor (screen units/s²), and calming near it (1/s)
   const CAP = 4000;
   const MINE = 1.55, MINE_TILT = -28 * Math.PI / 180;   // your cursor: bigger, leaning like a pointer
 
@@ -77,7 +79,7 @@
   let n = 0;
   let W = 0, H = 0, U = 1, dpr = 1, L = 40, R = 12, cx = 0, cy = 0;
   let phase = 'grow', phaseT = 0, sinceBlast = 9, calm = 0, settledAt = -1, maxSpeed = 0, frameDt = 1 / 60;
-  const me = { x: 0, y: 0, on: false, mouse: false };
+  const me = { x: 0, y: 0, on: false, mouse: false, down: false };
 
   const canvas = document.createElement('canvas');
   canvas.setAttribute('role', 'img');
@@ -314,6 +316,7 @@
     const growing = phase === 'grow', floor = phase !== 'drain';
     const g = growing ? 0 : Math.max(S.gravity * G0 * U, floor ? 0 : 4 * U);   // a dropped floor always empties
     const calmF = Math.exp(-CALM * h), drag = Math.exp(-DRAG * h);
+    const hold = me.down && !growing && sinceBlast > 0.35;   // a beat after the blast, so it still reads as a burst
     for (let i = 0; i < n; i++) {
       let vx = VX[i], vy = VY[i];
       if (growing) {
@@ -322,6 +325,13 @@
       } else {
         vx *= drag;
         vy = (vy + g * h) * drag;
+        if (hold) {   // held down: they're drawn in to your cursor, harder the further out, and settle round it
+          const dx = me.x - X[i], dy = me.y - Y[i], d = Math.hypot(dx, dy) + 1e-6;
+          const a = HOLD * U * Math.min(1, d / (0.3 * U));
+          const damp = Math.exp(-HOLD_DAMP * smooth(0.25 * U, 0, d) * h);
+          vx = (vx + dx / d * a * h) * damp;
+          vy = (vy + dy / d * a * h) * damp;
+        }
       }
       VX[i] = vx;
       VY[i] = vy;
@@ -461,7 +471,13 @@
       }
       lastDown = { t: now, x: me.x, y: me.y };
       blast(me.x, me.y);
+      me.down = true;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     });
+    const release = () => { me.down = false; };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    addEventListener('blur', release);
     const resetButton = document.querySelector('.scene-reset');
     if (resetButton) resetButton.addEventListener('click', () => { toDrain(); resetButton.blur(); });
     addEventListener('keydown', (e) => {
