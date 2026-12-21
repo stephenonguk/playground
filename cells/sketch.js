@@ -20,6 +20,8 @@ const SWELL = 0.16;      // how much the halves puff up as they part
 const RIPPLE = 1.6;      // how hard the pulse from a cut shoves the cells around it, px per step
 const RIPPLE_SPEED = 900; // how fast that pulse travels outward, px per second
 const RIPPLE_REACH = 0.45; // how far it travels, as a share of the window
+const SIZES = [0.4, 1.25]; // a cut piece grows to somewhere in this range of its parent's size
+const ODD = 0.2;         // how far a piece's shape may stray from a circle: ovals, eggs, soft triangles
 const GROW = 1.5;        // how fast a cut piece grows back, per second
 const ROOM = 1.0;        // how much of its round size a cut cell keeps clear: lower packs them into flat sides
 const FILL = 0.4;        // most of the screen the cells may cover; past this they all get smaller
@@ -202,8 +204,10 @@ function divide(c, cut, out) {
     const way = i ? -1 : 1, count = constrain(round(sqrt(c.goal) * 0.3), 20, 64);
     // take the corners off the cut edge at once, so a piece is never angular
     const pts = rounded(resample(q, count), 9).map(v => ({ x: v.x + nx * way * 2, y: v.y + ny * way * 2 }));
-    const piece = makeCell(pts, c.goal, c.vx + nx * way * KICK, c.vy + ny * way * KICK);
+    const piece = makeCell(pts, c.goal * random(SIZES[0], SIZES[1]), c.vx + nx * way * KICK, c.vy + ny * way * KICK);
     piece.tone = c.tone;                       // pieces keep their parent's tone
+    // its own shape to settle into: an oval part and a three-sided part, each turned at random
+    piece.form = { oval: random(0.3, 1) * ODD, ovalTurn: random(TWO_PI), tri: random(0, 0.5) * ODD, triTurn: random(TWO_PI) };
     piece.heal = 1;
     piece.pop = 1;
     piece.born = true;                         // its own pulse passes it by
@@ -290,7 +294,7 @@ function ripple(dt) {
 
 function grow(c, goal, dt) {
   const r = c.rest, n = r.length, was = abs(area(r));
-  // a fresh piece rounds off into a blob: most of the way to a circle in about a second
+  // a fresh piece rounds off into its own blob shape in about a second
   if (c.heal > 0.02) {
     const R = sqrt(was / PI), dir = area(r) > 0 ? 1 : -1, k = 1 - exp(-dt * 9 * c.heal);
     let sx = 0, sy = 0;
@@ -300,9 +304,10 @@ function grow(c, goal, dt) {
     }
     const turn = atan2(sy, sx);
     for (let i = 0; i < n; i++) {
-      const a = turn + dir * TWO_PI * i / n;
-      r[i].x += (R * cos(a) - r[i].x) * k;
-      r[i].y += (R * sin(a) - r[i].y) * k;
+      const a = turn + dir * TWO_PI * i / n, f = c.form;
+      const far = R * (1 + f.oval * cos(2 * a + f.ovalTurn) + f.tri * cos(3 * a + f.triTurn));
+      r[i].x += (far * cos(a) - r[i].x) * k;
+      r[i].y += (far * sin(a) - r[i].y) * k;
     }
     c.heal *= exp(-dt * 3);
   }
