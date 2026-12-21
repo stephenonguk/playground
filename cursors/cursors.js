@@ -62,7 +62,7 @@
   const STEP = 1 / 180, ITER = 3;             // physics steps and passes over the contacts per step
   const WALL_GRIP = 0.5, GRIP = 0.1, REST = 0.35;   // friction on the walls and between cursors; a touching cursor
                                                   // slower than REST × one step of gravity stops (low, so the pile slumps flat)
-  const HOLD = 40, HOLD_DAMP = 6;             // holding the click: pull to your cursor (screen units/s²), and calming near it (1/s)
+  const HOLD = 13, HOLD_DAMP = 4;             // holding the click: pull to your cursor (screen units/s²), and calming near it (1/s)
   const CAP = 4000;
   const MINE = 1.55, MINE_TILT = -28 * Math.PI / 180;   // your cursor: bigger, leaning like a pointer
 
@@ -327,7 +327,7 @@
         vy = (vy + g * h) * drag;
         if (hold) {   // held down: they're drawn in to your cursor, harder the further out, and settle round it
           const dx = me.x - X[i], dy = me.y - Y[i], d = Math.hypot(dx, dy) + 1e-6;
-          const a = HOLD * U * Math.min(1, d / (0.3 * U));
+          const a = HOLD * U * Math.min(1, d / (0.6 * U));
           const damp = Math.exp(-HOLD_DAMP * smooth(0.25 * U, 0, d) * h);
           vx = (vx + dx / d * a * h) * damp;
           vy = (vy + dy / d * a * h) * damp;
