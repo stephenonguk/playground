@@ -16,7 +16,8 @@
   const API = (window.TECHDECK_CLIP_API || CLIP_API).replace(/\/$/, '');
   const MAX_MS = 20000, FPS = 30, FALL = 3;             // a clip is 20s at most; each fall costs 3 points
   const root = document.documentElement;
-  const off = root.classList.contains('phone') || (typeof PREVIEW !== 'undefined' && PREVIEW) ||
+  const ENABLED = false;                                // paused: flip to true to bring the camcorder back
+  const off = !ENABLED || root.classList.contains('phone') || (typeof PREVIEW !== 'undefined' && PREVIEW) ||
     (root.classList.contains('embedded') && !root.classList.contains('folio'));
   const noop = { replaying: false, recording: false, tick() {}, land() {}, bail() {}, points: () => 0 };
   if (off) { window.CLIP = noop; return; }
