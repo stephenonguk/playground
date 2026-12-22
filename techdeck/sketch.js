@@ -13,6 +13,7 @@
 //   across the board, an arc at the tail the way it should spin: a shove-it
 //   up the board and out to one side (diagonal left / right): a kickflip or a heelflip
 //   round first, then up (or a low diagonal, in between the two): a varial
+//   the same round-then-up, scooped hard: a tre flip (one flip, a full 360 shove)
 //   straight up the board: an ollie. Tap a tail to pop it plain. While it is in the air, click the board to stomp it, like
 // catching a skateboard under your foot. The stomp works from the top of the pop
 // down, with the board within 45 degrees of flat and near the ground. A click
@@ -55,6 +56,8 @@ const SHUV_BASE = 3.6, SHUV_GAIN = 0.5;  // a tail shove spins flat at base + ga
 const SHUV_BELOW = 32;         // tail flick angles, degrees up from straight across the board: under this it shoves...
 const FLIP_ABOVE = 26;         // ...over this it flips (so in between, it does both: a varial)...
 const FLIP_UNDER = 76;         // ...and past this it is going straight up the board: no flip, an ollie   // an angled tail flick spins at base + gain x flick speed (a clean kickflip is a flick of about 3)
+const TRE_FLICK = 4.5;         // deck lengths per second: a scoop (round the tail, then up the board) this hard is a tre flip, softer is a varial
+const TRE_CLEAN = 7, TRE_GAIN = 0.045, TRE_MAX = 1.08;   // the scoop speed that turns it exactly once, how much each unit off that under / over turns it, and the most it can turn
 const SHADOW_X = 0.2, SHADOW_Y = 0.3;   // which way, and how far, shadows fall per unit of height
 
 // ---------- deck shape, in deck widths (the deck is 1 wide, LW long) ----------
@@ -102,7 +105,10 @@ const dead = (v, z) => Math.sign(v) * Math.max(0, Math.abs(v) - z);
 
 const QUERY = new URLSearchParams(location.search), PREVIEW = QUERY.has('preview');   // ?preview: the front-page tile plays itself
 const SHARE = +QUERY.get('share') || (PREVIEW ? 0.15 : QUERY.has('folio') ? 0.075 : DECK_SHARE);   // in the slideshow the frame is full screen: half the usual size so there is room to fly   // ?share=0.5 for a close look
-const deckLength = () => clamp(width * SHARE, PREVIEW || QUERY.has('folio') ? 50 : 110, 900);
+// a phone: a share of its short side, so the board is the same size either way up, and big enough to get a finger on
+// (as a share of the width it sat on the 50 / 110 px floor below). Not the front-page tile, nor when ?share= is given
+const PHONE_SHARE = !PREVIEW && !QUERY.has('share') && document.documentElement.classList.contains('phone') ? (QUERY.has('folio') ? 0.24 : 0.36) : 0;
+const deckLength = () => PHONE_SHARE ? Math.min(screen.width, screen.height) * PHONE_SHARE : clamp(width * SHARE, PREVIEW || QUERY.has('folio') ? 50 : 110, 900);
 
 // ---------- decks ----------
 // the peeps: black decks, built from the board's texture in art.js. (The Ramp deck is out for now: { name: 'ramp' },
@@ -596,6 +602,10 @@ function flick(pxVx, pxVy, minSpeed = MIN_FLICK, fromTail = false, end = 0, held
     for (let k = 0; k < 4; k++) { rp = pitchTurns * TWO_PI_ / air; air = flightTime(vz * L, rr, ry, rp); }
   }
   d.roll = Math.round(d.roll / Math.PI) * Math.PI; d.pitch = Math.round(d.pitch / Math.PI) * Math.PI; d.lR = d.lP = 0;   // drop the lean
+  if (spin && spin.tre && !pitchTurns && !onBack()) {           // a tre scoop: flip and shove both turn about once in the air there is, however high it pops
+    const turn = Math.min(TRE_MAX, 1 + TRE_GAIN * (sp - TRE_CLEAN)) * TWO_PI_;
+    for (let k = 0; k < 4; k++) { rr = Math.sign(wr) * turn / air; ry = Math.sign(wy) * turn / air; air = flightTime(vz * L, rr, ry, 0); }
+  }
   d.air = true; d.catch = false; d.tried = false; d.settle = 0; d.ollie = false; d.bop = false;
   d.vz = vz * L;
   d.vx = 0.7 * d.vx + clamp(pxVx * 0.012, -0.6 * L, 0.6 * L);   // a rolling board keeps most of its roll into the trick
@@ -615,6 +625,7 @@ function boardUV(p, px, py) {
 //   across the board (an arc at the tail): shove-it, spinning the way the tail was pushed
 //   up the board and out to a side (diagonal): kickflip one side, heelflip the other
 //   round then up, or a low diagonal in between: both, a varial (shove and flip turning together)
+//   round then up, hard: a tre flip. flick() sets its spin from the air time, so one flip and the 360 come round together
 //   straight up the board: no spin, an ollie
 function tailSpin(p, sp) {
   const L = deckLength(), uv = p.path.map(q => [q[0]].concat(boardUV(p, q[1], q[2])));
@@ -634,7 +645,7 @@ function tailSpin(p, sp) {
   const kick = TAIL_SPIN_BASE + TAIL_SPIN_GAIN * sp;
   // the flip: off the side the finger leaves by; turning with the shove when both (a varial, not a hardflip)
   const wr = !flip ? 0 : shove ? Math.sign(wy) * kick : -side * kick;
-  return { wr: clamp(wr, -16, 16), wy: clamp(wy, -13, 13) };
+  return { wr: clamp(wr, -16, 16), wy: clamp(wy, -13, 13), tre: curved && sp >= TRE_FLICK };
 }
 
 // the nose is the +length end of the deck. Popping the nose is a nollie; rolling tail-first when you pop is fakie
