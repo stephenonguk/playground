@@ -15,10 +15,12 @@ const SHADOW = 0.5;                       // strength of the shadow a near cell 
 const ROUGH = 0.3;                        // rough clay bumps in the surface, 0 to 1
 const GRAIN = 0.07;                       // film grain on the cells, 0 to 1
 const SHINE = 0.14;      // strength of the soft sheen where the pink light glances off, 0 to 1
+const CALM = 0.3;        // how quickly the drawn outline follows the physics: lower is calmer but laggier
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
 const DRIFT = 0.08;      // how hard each cell wanders on its own
 const WOBBLE = 0.035;    // how much the outline breathes, as a share of its size
+const HIT = 0.35;        // slowest approach, px per step, that counts as a hit and bounces
 const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full bounce
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
 const SWELL = 0.16;      // how much the halves puff up as they part
@@ -87,6 +89,7 @@ function makeCell(pts, goal, vx = 0, vy = 0) {
   const c = centroid(pts);
   return {
     p: pts.map(q => ({ x: q.x, y: q.y })),
+    show: pts.map(q => ({ x: q.x, y: q.y })),   // what is drawn: the outline, eased (see settle)
     rest: pts.map(q => ({ x: q.x - c.x, y: q.y - c.y })),
     goal, vx, vy, jx: 0, jy: 0,
     tone: 0, z: random(), heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
@@ -251,7 +254,7 @@ function keyPressed() { if (key === 'r' || key === 'R') reset(); }
 function windowResized() {
   const dx = (windowWidth - width) / 2, dy = (windowHeight - height) / 2;
   resizeCanvas(windowWidth, windowHeight);
-  for (const c of cells) for (const q of c.p) { q.x += dx; q.y += dy; }
+  for (const c of cells) for (const q of [...c.p, ...c.show]) { q.x += dx; q.y += dy; }
 }
 
 // ---------- moving, growing and bouncing ----------
@@ -277,6 +280,18 @@ function step(dt) {
     collide();
   }
   bounce();
+  settle();
+}
+
+// the drawn outline follows the physics outline a few frames behind, which takes out the
+// tiny back-and-forth shoves between touching cells without slowing any real movement much
+function settle() {
+  for (const c of cells) {
+    for (let i = 0; i < c.p.length; i++) {
+      c.show[i].x += (c.p[i].x - c.show[i].x) * CALM;
+      c.show[i].y += (c.p[i].y - c.show[i].y) * CALM;
+    }
+  }
 }
 
 // each cut sends a ring outward: as it passes a cell, the cell is shoved away from the cut
@@ -437,9 +452,12 @@ function bounce() {
     const L = Math.hypot(c.jx, c.jy);
     if (L > 1e-6 && !c.cut) {
       const nx = c.jx / L, ny = c.jy / L, into = c.vx * nx + c.vy * ny;
+      // a real hit bounces; cells just leaning on each other only stop pressing in,
+      // otherwise they would be bounced every single frame and buzz
       if (into < 0) {
-        c.vx -= (1 + REBOUND) * into * nx;
-        c.vy -= (1 + REBOUND) * into * ny;
+        const back = into < -HIT ? 1 + REBOUND : 1;
+        c.vx -= back * into * nx;
+        c.vy -= back * into * ny;
       }
     }
     c.jx = c.jy = 0;
@@ -488,7 +506,8 @@ function depth(c) {
 // dome gives the way the surface faces, and the two lights are worked out from that per pixel.
 // The dome is built from one strip per outline edge, each running inward; where strips from
 // different edges cover the same pixel the lowest one wins, which is the one from the nearest edge.
-let gl, bodyShader, shadowShader, vertexBuffer, vertexData = new Float32Array(1 << 18), glCanvas;
+let gl, bodyShader, shadowShader, vertexBuffer, indexBuffer, glCanvas;
+let vertexData = new Float32Array(1 << 18), indexData = new Uint32Array(1 << 16), formFloats = 0;
 const FLOATS = 12;       // per corner: x, y, distance in, tone | inward x, y, dome radius, seed | centre x, y, layer, depth
 
 const VERTEX = `#version 300 es
@@ -584,6 +603,7 @@ function startGL() {
   bodyShader = build(BODY);
   shadowShader = build(SHADOW_FRAG);
   vertexBuffer = gl.createBuffer();
+  indexBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
   for (let i = 0; i < 3; i++) {
     gl.enableVertexAttribArray(i);
@@ -591,14 +611,16 @@ function startGL() {
   }
 }
 
-// one round of corner cutting: every corner becomes two points, a quarter of the way along each side
-function chaikin(p) {
-  const n = p.length, out = [];
+// one round of corner cutting: every corner becomes two points, a quarter of the way along
+// each side. A value per point (here the dome size) is carried along the same way.
+function chaikin(p, val) {
+  const n = p.length, out = [], vals = [];
   for (let i = 0; i < n; i++) {
     const a = p[i], b = p[(i + 1) % n];
     out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 }, { x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+    if (val) vals.push(val[i] * 0.75 + val[(i + 1) % n] * 0.25, val[i] * 0.25 + val[(i + 1) % n] * 0.75);
   }
-  return out;
+  return val ? [out, vals] : out;
 }
 
 // which way is inward at each point of an outline
@@ -614,60 +636,70 @@ function inwards(p, turn) {
 // the strips for every cell, nearest cells in the lowest layers
 function buildForms() {
   const order = [...cells].sort((a, b) => depth(a) - depth(b));
-  let k = 0;
+  let k = 0, e = 0;
   order.forEach((c, rank) => {
     // drawn softer than the physics outline, and bigger the nearer it is, so near cells lap over far ones
-    const z = depth(c), at = centroid(c.p), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
-    const mid = chaikin(rounded(c.p, 1)).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big }));
-    const m = mid.length, a = area(mid), turn = a > 0 ? 1 : -1;
+    const z = depth(c), at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
+    const base = rounded(c.show, 2).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big }));
+    const m = base.length, a = area(base), turn = a > 0 ? 1 : -1;
     let around = 0;
-    for (let i = 0; i < m; i++) { const b = mid[(i + 1) % m]; around += Math.hypot(b.x - mid[i].x, b.y - mid[i].y); }
+    for (let i = 0; i < m; i++) { const b = base[(i + 1) % m]; around += Math.hypot(b.x - base[i].x, b.y - base[i].y); }
     // the dome rises over about the cell's half-width...
-    const whole = max(2, 2 * abs(a) / around * 0.92), midIn = inwards(mid, turn);
+    const whole = max(2, 2 * abs(a) / around * 0.92), baseIn = inwards(base, turn);
     // ...but never further than the biggest circle that fits inside the cell touching that spot,
     // so every part of the dome tops out level where it meets the part coming from the other
-    // side: no crease, and no strip ever runs out of the far side of a thin cell
-    let dome = mid.map((q, i) => {
-      const w = midIn[i];
-      let fits = whole;
+    // side: no crease, and no strip can run out of the far side of a thin or pointed cell
+    const fits = base.map((q, i) => {
+      const w = baseIn[i];
+      let fit = whole;
       for (let j = 0; j < m; j++) {
         const gap = abs(j - i);
         if (gap < 2 || gap > m - 2) continue;
-        const vx = mid[j].x - q.x, vy = mid[j].y - q.y, along = vx * w.x + vy * w.y;
-        if (along > 0) fits = min(fits, (vx * vx + vy * vy) / (2 * along));
+        const vx = base[j].x - q.x, vy = base[j].y - q.y, along = vx * w.x + vy * w.y;
+        if (along > 0) fit = min(fit, (vx * vx + vy * vy) / (2 * along));
       }
-      return fits;
+      return fit;
     });
-    for (let pass = 0; pass < 3; pass++) {
-      dome = dome.map((d, i) => {
-        const before = dome[(i + m - 1) % m], after = dome[(i + 1) % m];
-        return pass ? (before + d * 2 + after) / 4 : min(before, d, after);
-      });
-    }
-    // one more round of corner cutting for a smooth silhouette, carrying the dome size along
-    const p = chaikin(mid), n = p.length, pIn = inwards(p, turn), layer = order.length - 1 - rank;
-    const rise = p.map((q, i) => {
-      const from = i >> 1, to = (from + 1) % m;
-      return max(1.5, i & 1 ? dome[from] * 0.25 + dome[to] * 0.75 : dome[from] * 0.75 + dome[to] * 0.25);
-    });
-    if (k + n * 6 * FLOATS > vertexData.length) {
+    // even it out along the outline, but never above what really fits
+    let dome = fits;
+    for (let pass = 0; pass < 2; pass++) dome = dome.map((d, i) => (dome[(i + m - 1) % m] + d * 2 + dome[(i + 1) % m]) / 4);
+    dome = dome.map((d, i) => max(1.5, min(d, fits[i])));
+    // corner cutting for a smooth silhouette, carrying the dome size along
+    let p, rise;
+    [p, rise] = chaikin(base, dome);
+    if (p.length < 64) [p, rise] = chaikin(p, rise);   // small cells have few points: one more round
+    const n = p.length, pIn = inwards(p, turn), layer = order.length - 1 - rank;
+    while (k + n * 2 * FLOATS > vertexData.length) {
       const bigger = new Float32Array(vertexData.length * 2);
       bigger.set(vertexData);
       vertexData = bigger;
     }
-    const corner = (i, deep) => {
-      const q = p[i], w = pIn[i], far = deep * rise[i] * 1.8;   // past the middle (where it is level anyway) but short of the far side
-      vertexData[k++] = q.x + w.x * far; vertexData[k++] = q.y + w.y * far; vertexData[k++] = far; vertexData[k++] = c.tone;
-      vertexData[k++] = w.x; vertexData[k++] = w.y; vertexData[k++] = rise[i]; vertexData[k++] = c.seed;
-      vertexData[k++] = at.x; vertexData[k++] = at.y; vertexData[k++] = layer; vertexData[k++] = z;
-    };
+    while (e + n * 6 > indexData.length) {
+      const bigger = new Uint32Array(indexData.length * 2);
+      bigger.set(indexData);
+      indexData = bigger;
+    }
+    // two corners per outline point: one on the outline, one run inward right across the circle
+    // that fits there: past the middle (where the dome is level anyway), never out the far side
+    const first = k / FLOATS, d = vertexData;
     for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      corner(i, 0); corner(j, 0); corner(i, 1);
-      corner(j, 0); corner(j, 1); corner(i, 1);
+      const q = p[i], w = pIn[i], far = rise[i] * 1.9;
+      d[k] = q.x; d[k + 1] = q.y; d[k + 2] = 0; d[k + 3] = c.tone;
+      d[k + 4] = w.x; d[k + 5] = w.y; d[k + 6] = rise[i]; d[k + 7] = c.seed;
+      d[k + 8] = at.x; d[k + 9] = at.y; d[k + 10] = layer; d[k + 11] = z;
+      d[k + 12] = q.x + w.x * far; d[k + 13] = q.y + w.y * far; d[k + 14] = far; d[k + 15] = c.tone;
+      d[k + 16] = w.x; d[k + 17] = w.y; d[k + 18] = rise[i]; d[k + 19] = c.seed;
+      d[k + 20] = at.x; d[k + 21] = at.y; d[k + 22] = layer; d[k + 23] = z;
+      k += 24;
+      // the strip between this point and the next, as two triangles
+      const here = first + i * 2, next = first + ((i + 1) % n) * 2;
+      indexData[e] = here; indexData[e + 1] = next; indexData[e + 2] = here + 1;
+      indexData[e + 3] = next; indexData[e + 4] = next + 1; indexData[e + 5] = here + 1;
+      e += 6;
     }
   });
-  return k / FLOATS;
+  formFloats = k;
+  return e;
 }
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -698,7 +730,9 @@ function paint() {
 
   const count = buildForms();
   gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, vertexData.subarray(0, count * FLOATS), gl.DYNAMIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, vertexData.subarray(0, formFloats), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indexData.subarray(0, count), gl.DYNAMIC_DRAW);
   gl.enable(gl.DEPTH_TEST);
   const set = (program, name, ...v) => gl['uniform' + v.length + 'f'](gl.getUniformLocation(program, name), ...v);
 
@@ -718,7 +752,7 @@ function paint() {
   set(bodyShader, 'uKey', ...rgb(KEY));
   set(bodyShader, 'uFill', ...rgb(FILL_LIGHT));
   set(bodyShader, 'uAmbient', ...rgb(AMBIENT));
-  gl.drawArrays(gl.TRIANGLES, 0, count);
+  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
 
   // their shadows, onto whatever is behind: first find the shadow nearest the eye at each pixel, then darken once
   gl.useProgram(shadowShader);
@@ -727,13 +761,13 @@ function paint() {
   set(shadowShader, 'uLayers', cells.length);
   set(shadowShader, 'uShadow', SHADOW);
   gl.colorMask(false, false, false, false);
-  gl.drawArrays(gl.TRIANGLES, 0, count);
+  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
   gl.colorMask(true, true, true, true);
   gl.depthMask(false);
   gl.depthFunc(gl.EQUAL);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  gl.drawArrays(gl.TRIANGLES, 0, count);
+  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
 }
 
 // where WebGL 2 is missing: plain flat shapes, so the page still works
