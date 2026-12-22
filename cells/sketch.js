@@ -3,16 +3,18 @@
 // R starts again. ?preview cuts by itself (the Playground's front-page tile).
 
 const GROUND = '#04050F';                 // near-black navy
-// two lights on matte clay: blue-violet from the top left, hot pink from the bottom right
-const COOL = '#4B2BFF', MID = '#C12FFF', WARM = '#FF2BD2', HOT = '#FF62AC';
-const SHADE = 'rgba(5, 4, 34, ';          // what the forms fall away into at their edges
+// two lights on matte clay, and what is left where neither reaches
+const KEY = '#FF2C9C';                    // hot pink, from the bottom right
+const FILL_LIGHT = '#5A3CFF';             // blue-violet, from the top left
+const AMBIENT = '#2A0C52';                // deep violet in the shade
+const ROUND = 1.0;                        // how steeply each cell domes: 0 flat, 1 a full pebble
 const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or pink (+)
 const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
 const DIM = 0.12;                         // how far the farthest cells sink into the dark, 0 to 1
 const SHADOW = 0.5;                       // strength of the shadow a near cell casts on the ones behind
-const ROUGH = 0.3;                        // rough clay surface on the cells, 0 to 1
-const GRAIN = 0.14;                       // film grain over everything, 0 to 1
-const SHINE = 0.42;      // strength of the soft highlight on the pink side, 0 to 1
+const ROUGH = 0.3;                        // rough clay bumps in the surface, 0 to 1
+const GRAIN = 0.07;                       // film grain on the cells, 0 to 1
+const SHINE = 0.14;      // strength of the soft sheen where the pink light glances off, 0 to 1
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
 const DRIFT = 0.08;      // how hard each cell wanders on its own
@@ -38,6 +40,7 @@ let cells, blade, owed, clock, pulses, auto, rest;
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
+  startGL();
   reset();
 }
 
@@ -480,87 +483,199 @@ function depth(c) {
   return c.z;
 }
 
-function paint() {
-  background(GROUND);
-  const g = drawingContext, lx = 0.76, ly = 0.65;      // the way the pink light travels from
-  // far cells first, so near ones lap over them
-  for (const c of [...cells].sort((a, b) => depth(a) - depth(b))) {
-    // drawn a little softer than the physics outline, so no corner ever shows, and
-    // bigger the nearer it is: the physics keeps cells apart, the drawing lets them overlap
-    const z = depth(c), at = centroid(c.p), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
-    const p = rounded(c.p, 2).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big }));
-    const n = p.length, shape = new Path2D();
-    shape.moveTo((p[n - 1].x + p[0].x) / 2, (p[n - 1].y + p[0].y) / 2);
-    for (let i = 0; i < n; i++) {
-      const b = p[(i + 1) % n];
-      shape.quadraticCurveTo(p[i].x, p[i].y, (p[i].x + b.x) / 2, (p[i].y + b.y) / 2);
-    }
-    // size the lighting to the cell: half its extent along the light
-    let x = 0, y = 0;
-    for (const q of p) { x += q.x; y += q.y; }
-    x /= n; y /= n;
-    let r = 0, far = 0, near = Infinity;
-    for (const q of p) {
-      const d = Math.hypot(q.x - x, q.y - y);
-      r = max(r, abs((q.x - x) * lx + (q.y - y) * ly));
-      far = max(far, d);
-      near = min(near, d);
-    }
-    // blue-violet into hot pink across the cell, slid one way or the other by its tone
-    const slide = -c.tone * r * 1.1, ax = x + lx * slide, ay = y + ly * slide;
-    const light = g.createLinearGradient(ax - lx * r * 1.25, ay - ly * r * 1.25, ax + lx * r * 1.25, ay + ly * r * 1.25);
-    light.addColorStop(0, COOL);
-    light.addColorStop(0.36, MID);
-    light.addColorStop(0.62, WARM);
-    light.addColorStop(1, HOT);
-    // the shadow it casts on whatever is behind: the same shape, a little bigger, slid away from
-    // the pink light and fading out at its edge (longer and softer the nearer the cell)
-    const reach = 6 + 18 * z, cx = x - lx * reach, cy = y - ly * reach, grow = 1 + (14 + 22 * z) / near;
-    // it has faded to nothing by the shape's nearest edge, so no edge of the shadow ever shows
-    const cast = g.createRadialGradient(x, y, near * 0.5, x, y, near);   // in the shape's own space
-    cast.addColorStop(0, `rgba(3, 2, 22, ${SHADOW})`);
-    cast.addColorStop(0.5, `rgba(3, 2, 22, ${SHADOW * 0.7})`);
-    cast.addColorStop(0.8, `rgba(3, 2, 22, ${SHADOW * 0.25})`);
-    cast.addColorStop(1, 'rgba(3, 2, 22, 0)');
-    g.save();
-    g.translate(cx, cy);
-    g.scale(grow, grow);
-    g.translate(-x, -y);
-    g.fillStyle = cast;
-    g.fill(shape);
-    g.restore();
-    g.fillStyle = light;
-    g.fill(shape);
-    // a soft bloom where the pink light lands
-    const bx = x + lx * r * 0.3, by = y + ly * r * 0.3;
-    const bloom = g.createRadialGradient(bx, by, 0, bx, by, far * 0.9);
-    bloom.addColorStop(0, `rgba(255, 150, 215, ${SHINE})`);
-    bloom.addColorStop(1, 'rgba(255, 150, 215, 0)');
-    g.fillStyle = bloom;
-    g.fill(shape);
-    // matte falloff: the form turns away into dark navy at its edges, deepest on the far side
-    const sx = x + lx * far * 0.22, sy = y + ly * far * 0.22;
-    const shade = g.createRadialGradient(sx, sy, far * 0.3, sx, sy, far * 1.3);
-    // ... and farther cells sink into the dark all over
-    const sink = (1 - z) * DIM;
-    shade.addColorStop(0, SHADE + sink + ')');
-    shade.addColorStop(0.55, SHADE + (sink + (1 - sink) * 0.1) + ')');
-    shade.addColorStop(1, SHADE + (sink + (1 - sink) * 0.55) + ')');
-    g.fillStyle = shade;
-    g.fill(shape);
-    // rough surface, pinned to the cell so it travels with it
-    if (ROUGH) {
-      const skin = roughSkin(g);
-      skin.setTransform(new DOMMatrix().translate(x + c.seed, y + c.seed * 0.37));
-      g.globalCompositeOperation = 'overlay';
-      g.globalAlpha = ROUGH;
-      g.fillStyle = skin;
-      g.fill(shape);
-      g.globalCompositeOperation = 'source-over';
-      g.globalAlpha = 1;
-    }
+// The cells are drawn as real surfaces, not painted shapes. Each one is a domed pebble: its
+// height at any pixel comes from how far that pixel is inside the outline, the slope of that
+// dome gives the way the surface faces, and the two lights are worked out from that per pixel.
+// The dome is built from one strip per outline edge, each running inward; where strips from
+// different edges cover the same pixel the lowest one wins, which is the one from the nearest edge.
+let gl, bodyShader, shadowShader, vertexBuffer, vertexData = new Float32Array(1 << 18), glCanvas;
+const FLOATS = 12;       // per corner: x, y, distance in, tone | inward x, y, dome radius, seed | centre x, y, layer, depth
+
+const VERTEX = `#version 300 es
+in vec4 aA; in vec4 aB; in vec4 aC;
+uniform vec2 uSize; uniform float uCasting;
+out float vIn; out vec2 vInward; out vec2 vLocal; out float vTone; out float vDome; out float vSeed; out float vLayer; out float vNear;
+void main() {
+  vec2 pos = aA.xy;
+  float d = aA.z;
+  if (uCasting > 0.5) {
+    // the shadow: the same form, pushed out a little all round, slid away from the pink light, further the nearer the cell
+    float wider = 8.0 + 16.0 * aC.w;
+    pos -= aB.xy * wider + vec2(0.76, 0.65) * (6.0 + 20.0 * aC.w);
   }
-  // the slit opening behind the blade
+  vIn = d; vInward = aB.xy; vLocal = aA.xy - aC.xy; vTone = aA.w; vDome = aB.z; vSeed = aB.w; vLayer = aC.z; vNear = aC.w;
+  vec2 clip = pos / uSize * 2.0 - 1.0;
+  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}`;
+
+const BODY = `#version 300 es
+precision highp float;
+in float vIn; in vec2 vInward; in vec2 vLocal; in float vTone; in float vDome; in float vSeed; in float vLayer; in float vNear;
+uniform float uLayers, uTime, uRough, uGrain, uDim, uShine, uRound;
+uniform vec3 uKey, uFill, uAmbient;
+out vec4 colour;
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float lumps(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+}
+float skin(vec2 p) { return lumps(p * 0.045) * 0.5 + lumps(p * 0.13) * 0.3 + lumps(p * 0.4) * 0.2; }
+void main() {
+  // the dome: flat-ish on top, rolling over steeply to the edge
+  float t = clamp(1.0 - vIn / vDome, 0.0, 1.0);
+  float height = 1.0 - pow(t, 2.5);
+  gl_FragDepth = (vLayer + 0.9 * height) / uLayers;
+  float slope = uRound * 2.5 * pow(t, 1.5);
+  vec3 n = vec3(-normalize(vInward) * slope, 1.0);
+  // rough clay: small real bumps in the surface, fixed to the cell
+  vec2 q = vLocal + vSeed * 7.0;
+  n.xy += uRough * vec2(skin(q + vec2(1.5, 0.0)) - skin(q - vec2(1.5, 0.0)), skin(q + vec2(0.0, 1.5)) - skin(q - vec2(0.0, 1.5))) * 2.4;
+  n = normalize(n);
+  // two soft lights: hot pink from the bottom right, blue-violet from the top left
+  vec3 keyFrom = normalize(vec3(0.66, 0.56, 0.5)), fillFrom = normalize(vec3(-0.68, -0.56, 0.46));
+  float key = pow(max(dot(n, keyFrom) * 0.6 + 0.4, 0.0), 1.6), fill = pow(max(dot(n, fillFrom) * 0.6 + 0.4, 0.0), 1.6);
+  vec3 lit = uAmbient + uKey * key * (1.0 + vTone * 0.7) + uFill * fill * (1.0 - vTone * 0.7);
+  // a soft sheen where the pink light glances off
+  float sheen = pow(max(dot(n, normalize(keyFrom + vec3(0.0, 0.0, 1.0))), 0.0), 7.0);
+  lit += vec3(1.0, 0.72, 0.9) * sheen * uShine;
+  // contact shade right at the rim, and far cells a little darker
+  lit *= mix(0.55, 1.0, smoothstep(0.0, 0.35, height));
+  lit *= 1.0 - uDim * (1.0 - vNear);
+  // film grain, a new pattern 12 times a second
+  lit += (hash(gl_FragCoord.xy + floor(uTime * 12.0) * 17.0) - 0.5) * uGrain;
+  colour = vec4(lit, 1.0);
+}`;
+
+const SHADOW_FRAG = `#version 300 es
+precision highp float;
+in float vIn; in float vLayer; in float vNear; in float vDome;
+uniform float uLayers, uShadow;
+out vec4 colour;
+void main() {
+  // sits just behind its own cell and in front of every farther one
+  gl_FragDepth = (vLayer + 0.9 + 0.09 * clamp(vIn / 400.0, 0.0, 1.0)) / uLayers;
+  float soft = 16.0 + 26.0 * vNear;
+  colour = vec4(0.012, 0.008, 0.07, uShadow * smoothstep(0.0, soft, vIn));
+}`;
+
+function startGL() {
+  glCanvas = document.createElement('canvas');
+  glCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:0;display:block';
+  document.body.prepend(glCanvas);
+  // the p5 canvas stays on top, see-through: it takes the mouse and shows the slit
+  drawingContext.canvas.style.position = 'relative';
+  drawingContext.canvas.style.zIndex = '1';
+  gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });
+  if (!gl) return;
+  const build = (fragment) => {
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+    }
+    ['aA', 'aB', 'aC'].forEach((name, i) => gl.bindAttribLocation(program, i, name));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    return program;
+  };
+  bodyShader = build(BODY);
+  shadowShader = build(SHADOW_FRAG);
+  vertexBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+  for (let i = 0; i < 3; i++) {
+    gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(i, 4, gl.FLOAT, false, FLOATS * 4, i * 16);
+  }
+}
+
+// one round of corner cutting: every corner becomes two points, a quarter of the way along each side
+function chaikin(p) {
+  const n = p.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = p[i], b = p[(i + 1) % n];
+    out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 }, { x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+  }
+  return out;
+}
+
+// which way is inward at each point of an outline
+function inwards(p, turn) {
+  const n = p.length;
+  return p.map((q, i) => {
+    const before = p[(i + n - 1) % n], after = p[(i + 1) % n];
+    const tx = after.x - before.x, ty = after.y - before.y, L = Math.hypot(tx, ty) || 1;
+    return { x: -ty / L * turn, y: tx / L * turn };
+  });
+}
+
+// the strips for every cell, nearest cells in the lowest layers
+function buildForms() {
+  const order = [...cells].sort((a, b) => depth(a) - depth(b));
+  let k = 0;
+  order.forEach((c, rank) => {
+    // drawn softer than the physics outline, and bigger the nearer it is, so near cells lap over far ones
+    const z = depth(c), at = centroid(c.p), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
+    const mid = chaikin(rounded(c.p, 1)).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big }));
+    const m = mid.length, a = area(mid), turn = a > 0 ? 1 : -1;
+    let around = 0;
+    for (let i = 0; i < m; i++) { const b = mid[(i + 1) % m]; around += Math.hypot(b.x - mid[i].x, b.y - mid[i].y); }
+    // the dome rises over about the cell's half-width...
+    const whole = max(2, 2 * abs(a) / around * 0.92), midIn = inwards(mid, turn);
+    // ...but never further than the biggest circle that fits inside the cell touching that spot,
+    // so every part of the dome tops out level where it meets the part coming from the other
+    // side: no crease, and no strip ever runs out of the far side of a thin cell
+    let dome = mid.map((q, i) => {
+      const w = midIn[i];
+      let fits = whole;
+      for (let j = 0; j < m; j++) {
+        const gap = abs(j - i);
+        if (gap < 2 || gap > m - 2) continue;
+        const vx = mid[j].x - q.x, vy = mid[j].y - q.y, along = vx * w.x + vy * w.y;
+        if (along > 0) fits = min(fits, (vx * vx + vy * vy) / (2 * along));
+      }
+      return fits;
+    });
+    for (let pass = 0; pass < 3; pass++) {
+      dome = dome.map((d, i) => {
+        const before = dome[(i + m - 1) % m], after = dome[(i + 1) % m];
+        return pass ? (before + d * 2 + after) / 4 : min(before, d, after);
+      });
+    }
+    // one more round of corner cutting for a smooth silhouette, carrying the dome size along
+    const p = chaikin(mid), n = p.length, pIn = inwards(p, turn), layer = order.length - 1 - rank;
+    const rise = p.map((q, i) => {
+      const from = i >> 1, to = (from + 1) % m;
+      return max(1.5, i & 1 ? dome[from] * 0.25 + dome[to] * 0.75 : dome[from] * 0.75 + dome[to] * 0.25);
+    });
+    if (k + n * 6 * FLOATS > vertexData.length) {
+      const bigger = new Float32Array(vertexData.length * 2);
+      bigger.set(vertexData);
+      vertexData = bigger;
+    }
+    const corner = (i, deep) => {
+      const q = p[i], w = pIn[i], far = deep * rise[i] * 1.8;   // past the middle (where it is level anyway) but short of the far side
+      vertexData[k++] = q.x + w.x * far; vertexData[k++] = q.y + w.y * far; vertexData[k++] = far; vertexData[k++] = c.tone;
+      vertexData[k++] = w.x; vertexData[k++] = w.y; vertexData[k++] = rise[i]; vertexData[k++] = c.seed;
+      vertexData[k++] = at.x; vertexData[k++] = at.y; vertexData[k++] = layer; vertexData[k++] = z;
+    };
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      corner(i, 0); corner(j, 0); corner(i, 1);
+      corner(j, 0); corner(j, 1); corner(i, 1);
+    }
+  });
+  return k / FLOATS;
+}
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+function paint() {
+  // the slit opening behind the blade, on the see-through canvas on top
+  clear();
+  const g = drawingContext;
   g.strokeStyle = GROUND;
   g.lineWidth = 4;
   g.lineCap = g.lineJoin = 'round';
@@ -569,60 +684,68 @@ function paint() {
     for (const q of c.cut.path) g.lineTo(q.x, q.y);
     g.stroke();
   }
-  grain(g);
+  if (!gl) return flat(g);
+
+  const px = min(window.devicePixelRatio || 1, 2), w = round(width * px), h = round(height * px);
+  if (glCanvas.width !== w || glCanvas.height !== h) { glCanvas.width = w; glCanvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  const ground = rgb(GROUND);
+  gl.clearColor(ground[0], ground[1], ground[2], 1);
+  gl.clearDepth(1);
+  gl.depthMask(true);
+  gl.colorMask(true, true, true, true);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  const count = buildForms();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, vertexData.subarray(0, count * FLOATS), gl.DYNAMIC_DRAW);
+  gl.enable(gl.DEPTH_TEST);
+  const set = (program, name, ...v) => gl['uniform' + v.length + 'f'](gl.getUniformLocation(program, name), ...v);
+
+  // the forms themselves
+  gl.useProgram(bodyShader);
+  gl.disable(gl.BLEND);
+  gl.depthFunc(gl.LESS);
+  set(bodyShader, 'uSize', width, height);
+  set(bodyShader, 'uCasting', 0);
+  set(bodyShader, 'uLayers', cells.length);
+  set(bodyShader, 'uTime', millis() / 1000);
+  set(bodyShader, 'uRough', ROUGH);
+  set(bodyShader, 'uGrain', GRAIN);
+  set(bodyShader, 'uDim', DIM);
+  set(bodyShader, 'uShine', SHINE);
+  set(bodyShader, 'uRound', ROUND);
+  set(bodyShader, 'uKey', ...rgb(KEY));
+  set(bodyShader, 'uFill', ...rgb(FILL_LIGHT));
+  set(bodyShader, 'uAmbient', ...rgb(AMBIENT));
+  gl.drawArrays(gl.TRIANGLES, 0, count);
+
+  // their shadows, onto whatever is behind: first find the shadow nearest the eye at each pixel, then darken once
+  gl.useProgram(shadowShader);
+  set(shadowShader, 'uSize', width, height);
+  set(shadowShader, 'uCasting', 1);
+  set(shadowShader, 'uLayers', cells.length);
+  set(shadowShader, 'uShadow', SHADOW);
+  gl.colorMask(false, false, false, false);
+  gl.drawArrays(gl.TRIANGLES, 0, count);
+  gl.colorMask(true, true, true, true);
+  gl.depthMask(false);
+  gl.depthFunc(gl.EQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.drawArrays(gl.TRIANGLES, 0, count);
 }
 
-// the rough skin: a tile of soft blotches with a finer pitting on top, which repeats without a seam
-let skinTile;
-function roughSkin(g) {
-  if (skinTile) return skinTile;
-  const N = 256, tile = document.createElement('canvas');
-  tile.width = tile.height = N;
-  const t = tile.getContext('2d'), img = t.createImageData(N, N);
-  const layer = cellsAcross => {
-    const v = Array.from({ length: cellsAcross * cellsAcross }, () => Math.random());
-    return (px, py) => {
-      const fx = px / N * cellsAcross, fy = py / N * cellsAcross, x0 = Math.floor(fx), y0 = Math.floor(fy);
-      const u = fx - x0, w = fy - y0, su = u * u * (3 - 2 * u), sw = w * w * (3 - 2 * w);
-      const at = (i, j) => v[(j % cellsAcross) * cellsAcross + (i % cellsAcross)];
-      return (at(x0, y0) * (1 - su) + at(x0 + 1, y0) * su) * (1 - sw) + (at(x0, y0 + 1) * (1 - su) + at(x0 + 1, y0 + 1) * su) * sw;
-    };
-  };
-  const blotch = layer(10), lump = layer(28), pit = layer(90);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const v = 128 + (blotch(x, y) - 0.5) * 70 + (lump(x, y) - 0.5) * 90 + (pit(x, y) - 0.5) * 110, i = (y * N + x) * 4;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
+// where WebGL 2 is missing: plain flat shapes, so the page still works
+function flat(g) {
+  g.globalCompositeOperation = 'destination-over';
+  for (const c of [...cells].sort((a, b) => depth(b) - depth(a))) {
+    g.fillStyle = c.tone > 0 ? KEY : FILL_LIGHT;
+    g.beginPath();
+    for (const q of chaikin(chaikin(c.p))) g.lineTo(q.x, q.y);
+    g.fill();
   }
-  t.putImageData(img, 0, 0);
-  return skinTile = g.createPattern(tile, 'repeat');
-}
-
-// film grain: one small tile of noise, laid over the picture at a new offset 12 times a second
-let grainTile;
-function grain(g) {
-  if (!GRAIN) return;
-  if (!grainTile) {
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = 256;
-    const t = tile.getContext('2d'), img = t.createImageData(256, 256);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const v = 128 + (Math.random() + Math.random() + Math.random() - 1.5) * 150;
-      img.data[i] = v + (Math.random() - 0.5) * 30;
-      img.data[i + 1] = v;
-      img.data[i + 2] = v + (Math.random() - 0.5) * 30;
-      img.data[i + 3] = 255;
-    }
-    t.putImageData(img, 0, 0);
-    grainTile = g.createPattern(tile, 'repeat');
-  }
-  const k = floor(millis() / 83), ox = (k * 97) % 256, oy = (k * 181) % 256;
-  g.save();
-  g.resetTransform();                        // one grain per screen pixel, whatever the pixel density
-  g.globalCompositeOperation = 'overlay';
-  g.globalAlpha = GRAIN;
-  g.translate(-ox, -oy);
-  g.fillStyle = grainTile;
-  g.fillRect(ox, oy, g.canvas.width, g.canvas.height);
-  g.restore();
+  g.fillStyle = GROUND;
+  g.fillRect(0, 0, width, height);
+  g.globalCompositeOperation = 'source-over';
 }
