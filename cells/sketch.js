@@ -22,6 +22,8 @@ const DRIFT = 0.08;      // how hard each cell wanders on its own
 const WOBBLE = 0.035;    // how much the outline breathes, as a share of its size
 const HIT = 0.35;        // slowest approach, px per step, that counts as a hit and bounces
 const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full bounce
+const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a share of the cell's size
+const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
 const SWELL = 0.16;      // how much the halves puff up as they part
 const RIPPLE = 1.6;      // how hard the pulse from a cut shoves the cells around it, px per step
@@ -31,14 +33,15 @@ const SIZES = [0.4, 1.25]; // a cut piece grows to somewhere in this range of it
 const ODD = 0.2;         // how far a piece's shape may stray from a circle: ovals, eggs, soft triangles
 const GROW = 1.5;        // how fast a cut piece grows back, per second
 const ROOM = 1.0;        // how much of its round size a cut cell keeps clear: lower packs them into flat sides
-const FILL = 0.4;        // most of the screen the cells may cover; past this they all get smaller
-const MIN_PIECE = 90;    // smallest piece a cut can make, px²
-const MAX_CELLS = 110;
+const FILL = 0.55;       // most of the screen the cells may cover; past this they all get smaller
+// There is no limit on cuts. What ends it is size: every cut makes everything a little smaller,
+// and a cut that would leave a piece under this share of the window does nothing.
+const SMALLEST = 0.0009;
 
 const PREVIEW = location.search.includes('preview');
 
 let GAP = 12;            // black space kept between cells, px (set from the window size)
-let cells, blade, owed, clock, pulses, auto, rest;
+let cells, blade, owed, clock, pulses, auto, rest, squeeze = 1;
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
@@ -92,7 +95,7 @@ function makeCell(pts, goal, vx = 0, vy = 0) {
     show: pts.map(q => ({ x: q.x, y: q.y })),   // what is drawn: the outline, eased (see settle)
     rest: pts.map(q => ({ x: q.x - c.x, y: q.y - c.y })),
     goal, vx, vy, jx: 0, jy: 0,
-    tone: 0, z: random(), heal: 0, pop: 0, cut: null, round: false, seed: random(1000)
+    tone: 0, z: random(), heal: 0, pop: 0, spin: 0, cut: null, round: false, seed: random(1000)
   };
 }
 
@@ -162,6 +165,29 @@ function soften(pts) {
 
 // ---------- cutting ----------
 
+// A cut is not a ruler line. This takes the line the blade drew and lets it wander from side
+// to side like a tear: three slow waves of different lengths, held to nothing at both ends so
+// it still starts and finishes exactly where the blade went in and came out. While the blade
+// is still inside, the far end is the blade tip, so the tear loosens up behind the blade.
+function tear(path, seed, c) {
+  const lengths = [0];
+  for (let i = 1; i < path.length; i++) lengths.push(lengths[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
+  const total = lengths[lengths.length - 1];
+  if (total < 4) return path.map(q => ({ x: q.x, y: q.y, on: q, t: 0 }));
+  const reach = constrain(sqrt(abs(area(c.p))) * MEANDER, 1, 12), count = max(2, ceil(total / 6)), out = [];
+  let k = 1;
+  for (let i = 0; i <= count; i++) {
+    const s = total * i / count;
+    while (k < path.length - 1 && lengths[k] < s) k++;
+    const a = path[k - 1], b = path[k], span = lengths[k] - lengths[k - 1] || 1, f = (s - lengths[k - 1]) / span;
+    const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, nx = -(b.y - a.y) / span, ny = (b.x - a.x) / span;
+    const hold = min(1, s / 30, (total - s) / 30);
+    const off = reach * hold * (Math.sin(s * 0.05 + seed) + 0.6 * Math.sin(s * 0.021 + seed * 1.7) + 0.35 * Math.sin(s * 0.12 + seed * 2.3)) / 1.3;
+    out.push({ x: x + nx * off, y: y + ny * off, on: { x, y }, t: i / count });
+  }
+  return out;
+}
+
 // move the blade from a to b through one cell; returns the two pieces if it came out the far side
 function slice(c, a, b) {
   const p = c.p, n = p.length, dx = b.x - a.x, dy = b.y - a.y, hits = [];
@@ -180,7 +206,7 @@ function slice(c, a, b) {
       c.cut = null;
       if (two) return { two, t: h.t };
     } else if (!isIn) {
-      c.cut = { edge: h.edge, path: [{ x: h.x, y: h.y }] };
+      c.cut = { edge: h.edge, path: [{ x: h.x, y: h.y }], seed: random(1000) };
     }
     isIn = !isIn;
   }
@@ -190,8 +216,10 @@ function slice(c, a, b) {
 }
 
 function divide(c, cut, out) {
-  const n = c.p.length, path = [...cut.path, { x: out.x, y: out.y }];
-  if (cut.edge === out.edge || cells.length >= MAX_CELLS) return null;
+  // the seam is the blade's line gone organic, kept inside the cell
+  const n = c.p.length, straight = [...cut.path, { x: out.x, y: out.y }];
+  const path = tear(straight, cut.seed, c).map((q, i, all) => (i === 0 || i === all.length - 1 || inside(c.p, q.x, q.y)) ? q : q.on);
+  if (cut.edge === out.edge) return null;
   const walk = (from, to) => {
     const side = [];
     for (let k = (from + 1) % n; ; k = (k + 1) % n) { side.push(c.p[k]); if (k === to) return side; }
@@ -200,7 +228,7 @@ function divide(c, cut, out) {
     [...path, ...walk(out.edge, cut.edge)],
     [...path.slice().reverse(), ...walk(cut.edge, out.edge)]
   ];
-  if (polys.some(q => abs(area(q)) < MIN_PIECE)) return null;
+  if (polys.some(q => abs(area(q)) < max(90, width * height * SMALLEST))) return null;
   // a pulse goes out from the middle of the cut
   const at = path[path.length >> 1];
   pulses.push({ x: at.x, y: at.y, age: 0 });
@@ -209,11 +237,16 @@ function divide(c, cut, out) {
   let nx = -(e.y - s.y) / L, ny = (e.x - s.x) / L;
   const m = centroid(polys[0]), o = centroid(polys[1]);
   if ((m.x - o.x) * nx + (m.y - o.y) * ny < 0) { nx = -nx; ny = -ny; }
+  const hinge = random() < 0.5 ? 1 : -1;       // which end of the cut stays together longest
   return polys.map((q, i) => {
-    const way = i ? -1 : 1, count = constrain(round(sqrt(c.goal) * 0.3), 20, 64);
+    const way = i ? -1 : 1, count = constrain(round(sqrt(c.goal * squeeze) * 0.3), 10, 64);   // fewer points for smaller cells
     // take the corners off the cut edge at once, so a piece is never angular
     const pts = rounded(resample(q, count), 9).map(v => ({ x: v.x + nx * way * 2, y: v.y + ny * way * 2 }));
-    const piece = makeCell(pts, c.goal * random(SIZES[0], SIZES[1]), c.vx + nx * way * KICK, c.vy + ny * way * KICK);
+    // peel apart, not slide apart: each half gets its own strength of shove, a little of it
+    // along the cut, and a turn, the two halves turning opposite ways like a seam opening
+    const shove = KICK * random(0.6, 1.4), along = random(-0.35, 0.35) * KICK;
+    const piece = makeCell(pts, c.goal * random(SIZES[0], SIZES[1]), c.vx + nx * way * shove - ny * along, c.vy + ny * way * shove + nx * along);
+    piece.spin = way * hinge * SWING * random(0.5, 1.3) * constrain(sqrt(abs(area(q))) / 90, 0.2, 1);   // small pieces turn less: in a crowd they would catch
     piece.tone = c.tone;                       // pieces keep their parent's tone
     // its own shape to settle into: an oval part and a three-sided part, each turned at random
     piece.form = { oval: random(0.3, 1) * ODD, ovalTurn: random(TWO_PI), tri: random(0, 0.5) * ODD, triTurn: random(TWO_PI) };
@@ -262,11 +295,22 @@ function windowResized() {
 function step(dt) {
   clock += dt;
   const total = cells.reduce((s, c) => s + c.goal, 0), shrink = min(1, width * height * FILL / total);
+  squeeze = shrink;
   ripple(dt);
   for (const c of cells) {
     if (c.cut) continue;                       // a cell holds still while the blade is in it
     grow(c, c.goal * shrink, dt);
     c.pop *= exp(-dt * 5);
+    // a freshly cut half is still turning from the cut
+    if (abs(c.spin) > 0.0005) {
+      const m = centroid(c.p), co = Math.cos(c.spin), si = Math.sin(c.spin);
+      for (const q of c.p) {
+        const x = q.x - m.x, y = q.y - m.y;
+        q.x = m.x + x * co - y * si;
+        q.y = m.y + x * si + y * co;
+      }
+      c.spin *= 0.92;
+    }
     // wander: a slow push that keeps changing, so nothing ever comes to rest
     c.vx = (c.vx + (noise(c.seed, clock * 0.25) - 0.5) * DRIFT) * 0.985;
     c.vy = (c.vy + (noise(c.seed + 50, clock * 0.25) - 0.5) * DRIFT) * 0.985;
@@ -274,7 +318,7 @@ function step(dt) {
     if (speed > 5) { c.vx *= 5 / speed; c.vy *= 5 / speed; }
     move(c);
   }
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < (cells.length > 160 ? 2 : 3); k++) {      // one pass fewer when the screen is full
     measure();
     shove();
     collide();
@@ -356,7 +400,10 @@ function move(c) {
   });
   // a cell crushed inside out (pinned against a wall, say) snaps straight back to its shape
   const keep = area(c.p) * area(c.rest) > 0 ? 1 - STIFF : 0;
-  const gx = c.vx + (width / 2 - mid.x) * PULL, gy = c.vy + (height / 2 - mid.y) * PULL;
+  // the pull to the middle is weaker along the window's long side, so a crowd spreads into
+  // the shape of the window instead of a round clump that crushes cells on the short side
+  const short = min(width, height);
+  const gx = c.vx + (width / 2 - mid.x) * PULL * sq(short / width), gy = c.vy + (height / 2 - mid.y) * PULL * sq(short / height);
   for (let i = 0; i < n; i++) {
     const q = c.p[i], o = off[i], a = off[(i + n - 1) % n], b = off[(i + 1) % n];
     // ease back to the shape, and even the push out along the skin so it never crinkles
@@ -395,6 +442,14 @@ function slide(c, x, y) {
 // push whole cells apart before fitting the outlines together: cut cells like circles, which
 // spreads the pressure through the pile, and any cell whose middle has ended up inside another
 function shove() {
+  // the edges of the window push on a whole cell before they touch its skin, so a cell
+  // at the edge stays a blob instead of being pressed flat
+  for (const a of cells) {
+    if (!a.round) continue;
+    const reach = a.r * ROOM + GAP;
+    const x = max(0, reach - a.mid.x) - max(0, a.mid.x - (width - reach)), y = max(0, reach - a.mid.y) - max(0, a.mid.y - (height - reach));
+    if (x || y) slide(a, x * 0.2, y * 0.2);
+  }
   for (let i = 0; i < cells.length; i++) for (let j = i + 1; j < cells.length; j++) {
     const a = cells[i], b = cells[j];
     if (a.x0 > b.x1 + GAP || b.x0 > a.x1 + GAP || a.y0 > b.y1 + GAP || b.y0 > a.y1 + GAP) continue;
@@ -486,7 +541,7 @@ function autoplay() {
 // ---------- drawing ----------
 
 function draw() {
-  owed = min(owed + deltaTime / 1000, 3 / 60);
+  owed = min(owed + deltaTime / 1000, 2 / 60);
   while (owed >= 1 / 60) {
     if (PREVIEW) autoplay();
     step(1 / 60);
@@ -667,7 +722,7 @@ function buildForms() {
     // corner cutting for a smooth silhouette, carrying the dome size along
     let p, rise;
     [p, rise] = chaikin(base, dome);
-    if (p.length < 64) [p, rise] = chaikin(p, rise);   // small cells have few points: one more round
+    if (around / p.length > 7) [p, rise] = chaikin(p, rise);   // another round wherever the sides are still long
     const n = p.length, pIn = inwards(p, turn), layer = order.length - 1 - rank;
     while (k + n * 2 * FLOATS > vertexData.length) {
       const bigger = new Float32Array(vertexData.length * 2);
@@ -708,13 +763,22 @@ function paint() {
   // the slit opening behind the blade, on the see-through canvas on top
   clear();
   const g = drawingContext;
-  g.strokeStyle = GROUND;
-  g.lineWidth = 4;
-  g.lineCap = g.lineJoin = 'round';
-  for (const c of cells) if (c.cut) {
+  g.fillStyle = GROUND;
+  for (const c of cells) if (c.cut && c.cut.path.length > 1) {
+    // an opening, not a line: widest behind the blade, closing to nothing at the blade tip
+    // and where it went in, and placed on the cell as drawn (near cells are drawn bigger)
+    const at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * depth(c) + 0.06;
+    const line = tear(c.cut.path, c.cut.seed, c).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big, t: q.t }));
+    const wide = constrain(line.length * 0.5, 2, 5.5), edge = [];
+    for (let i = 0; i < line.length; i++) {
+      const a = line[max(0, i - 1)], b = line[min(line.length - 1, i + 1)], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const half = wide * pow(Math.sin(PI * line[i].t), 0.7);
+      edge.push({ x: -(b.y - a.y) / L * half, y: (b.x - a.x) / L * half });
+    }
     g.beginPath();
-    for (const q of c.cut.path) g.lineTo(q.x, q.y);
-    g.stroke();
+    for (let i = 0; i < line.length; i++) g.lineTo(line[i].x + edge[i].x, line[i].y + edge[i].y);
+    for (let i = line.length - 1; i >= 0; i--) g.lineTo(line[i].x - edge[i].x, line[i].y - edge[i].y);
+    g.fill();
   }
   if (!gl) return flat(g);
 
