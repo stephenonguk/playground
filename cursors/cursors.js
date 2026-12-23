@@ -29,11 +29,11 @@
     bg: '#E4F222', fill: '#FFFFFF', line: '#000000', mine: '#000000',   // ground: Ramp Solar (the reel's green was #43F78F)
     size: 0.7,        // × the base cursor length (6% of a screen unit, 30 to 90 px; the reel's were 9.9%)
     amount: 0.28,   // how much of the screen the ball covers when it's full (the reel's was 0.4)
-    grow: 3.5,      // seconds to grow to full
-    blast: 0.65,       // × 2 screen units a second out from the click
-    gravity: 1.2,     // × 9 screen units a second²
-    bounce: 0.06,   // off the walls, floor and ceiling
-    spin: 70,        // the most spin a blast gives a cursor, °/s (the reel keeps their angles)
+    grow: 6,        // seconds to grow to full
+    blast: 0.5,        // × 2 screen units a second out from the click
+    gravity: 0.9,     // × 9 screen units a second²
+    bounce: 0,      // off the walls, floor and ceiling
+    spin: 40,        // the most spin a blast gives a cursor, °/s (the reel keeps their angles)
     refill: 2.1,      // seconds after they settle before the floor drops (0: never)
   };
   const S = Object.assign({}, DEFAULT);
@@ -57,10 +57,10 @@
   const RF = 0.31;                            // a cursor's circle, of its length
   const AREA = Math.PI * RF * RF / 0.9;       // room each takes in the packed ball, of its length²
   const G0 = 9, BLAST0 = 2;                   // gravity and blast speed, in screen units
-  const PULL = 30, CALM = 10;                 // the growing ball: pull to the middle (1/s²), how fast it calms (1/s)
+  const PULL = 14, CALM = 14;                 // the growing ball: pull to the middle (1/s²), how fast it calms (1/s)
   const DRAG = 0.3;                           // air, once they're flying (1/s)
   const STEP = 1 / 180, ITER = 3;             // physics steps and passes over the contacts per step
-  const WALL_GRIP = 0.5, GRIP = 0.1, REST = 0.35;   // friction on the walls and between cursors; a touching cursor
+  const WALL_GRIP = 0.5, GRIP = 0.1, REST = 0.6;   // friction on the walls and between cursors; a touching cursor
                                                   // slower than REST × one step of gravity stops (low, so the pile slumps flat)
   const HOLD = 13, HOLD_DAMP = 4;             // holding the click: pull to your cursor (screen units/s²), and calming near it (1/s)
   const CAP = 4000;
@@ -209,8 +209,8 @@
 
   // how many make a full ball
   const target = () => Math.min(CAP, Math.max(1, Math.round(S.amount * W * H / (AREA * L * L))));
-  // a new cursor's circle swells to full in 0.15 s, so it eases the others aside
-  const rad = (i) => R * Math.min(1, 0.35 + AGE[i] * 4.3);
+  // a new cursor's circle swells to full in 0.5 s, so it eases the others aside
+  const rad = (i) => R * Math.min(1, 0.35 + AGE[i] * 1.3);
 
   // ---------- what happens ----------
   function spawn() {
