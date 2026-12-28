@@ -725,9 +725,8 @@ void main() {
   // a soft sheen where the pink light glances off
   float sheen = pow(max(dot(n, normalize(keyFrom + vec3(0.0, 0.0, 1.0))), 0.0), 7.0);
   lit += vec3(1.0, 0.72, 0.9) * sheen * uShine;
-  // plasticine: matte, with the faint marbling and kneaded streaks of clay that has been worked by hand
-  vec2 knead = mat2(0.8, -0.6, 0.6, 0.8) * q;
-  lit *= 0.93 + 0.18 * skin(q * 0.6) + 0.1 * (lumps(knead * vec2(0.035, 0.22)) - 0.5);
+  // plasticine: matte, with a faint soft marbling and no streaks
+  lit *= 0.94 + 0.12 * lumps(q * 0.02);
   // contact shade right at the rim, and far cells a little darker
   lit *= mix(0.55, 1.0, smoothstep(0.0, 0.35, height));
   lit *= 1.0 - uDim * (1.0 - vNear);
