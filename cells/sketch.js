@@ -24,8 +24,9 @@ const HIT = 0.35;        // slowest approach, px per step, that counts as a hit 
 const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full bounce
 const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a share of the cell's size
 const FPS = 12;            // the picture is held on twelve frames a second, like stop-motion; the physics runs smooth underneath
-const BOIL = 0.8;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
-const MARKS = 1;           // how deep the thumbprints are where a cell gets pushed: 0 is none
+const BOIL = 1.6;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
+const MARKS = 0;           // thumbprints where a cell gets pushed: off, he did not like them (1 turns them on)
+const LUMPS = 0.8;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
 const SPLOSH = 1;          // how much splosh flies off a cut: 1 is two or three blobs, 0 is none
 const GAPE = 0.08;        // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
@@ -229,8 +230,16 @@ function tear(path, seed, c) {
     const a = path[k - 1], b = path[k], span = lengths[k] - lengths[k - 1] || 1, f = (s - lengths[k - 1]) / span;
     const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, nx = -(b.y - a.y) / span, ny = (b.x - a.x) / span;
     const hold = min(1, s / 30, (total - s) / 30);
-    const off = reach * hold * (Math.sin(s * 0.05 + seed) + 0.6 * Math.sin(s * 0.021 + seed * 1.7) + 0.35 * Math.sin(s * 0.12 + seed * 2.3)) / 1.3;
+    const off = reach * hold * (Math.sin(s * 0.045 + seed) + 0.6 * Math.sin(s * 0.021 + seed * 1.7)) / 1.2;
     out.push({ x: x + nx * off, y: y + ny * off, on: { x, y }, t: i / count });
+  }
+  // the hand never draws a clean line: round off its corners so the cut is one soft curve
+  for (let pass = 0; pass < 4; pass++) {
+    const was = out.map(q => ({ x: q.x, y: q.y }));
+    for (let i = 1; i < out.length - 1; i++) {
+      out[i].x = (was[i - 1].x + was[i].x * 2 + was[i + 1].x) / 4;
+      out[i].y = (was[i - 1].y + was[i].y * 2 + was[i + 1].y) / 4;
+    }
   }
   return out;
 }
@@ -652,7 +661,7 @@ const BODY = `#version 300 es
 precision highp float;
 in float vIn; in vec2 vInward; in vec2 vLocal; in float vTone; in float vDome; in float vSeed; in float vLayer; in float vNear; in vec4 vDent;
 uniform vec2 uBoil;
-uniform float uLayers, uTime, uRough, uGrain, uDim, uShine, uRound;
+uniform float uLayers, uTime, uRough, uGrain, uDim, uShine, uRound, uLumps;
 uniform vec3 uKey, uFill, uAmbient;
 out vec4 colour;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -679,6 +688,10 @@ void main() {
   // ...and shifted a touch on every held frame, the way handled clay never sits quite the same twice
   vec2 q = vLocal + vSeed * 7.0 + (vec2(hash(vec2(uBoil.x, vSeed)), hash(vec2(vSeed, uBoil.x + 3.1))) - 0.5) * uBoil.y * 4.0;
   n.xy += uRough * vec2(skin(q + vec2(1.5, 0.0)) - skin(q - vec2(1.5, 0.0)), skin(q + vec2(0.0, 1.5)) - skin(q - vec2(0.0, 1.5))) * 2.4;
+  // lumpy, hand-pressed clay: broad soft lumps, half of them staying put and half re-pressed on every held frame
+  vec2 here = q * 0.034, moved = q * 0.05 + vec2(hash(vec2(uBoil.x, 1.7)), hash(vec2(2.9, uBoil.x))) * 60.0;
+  n.xy += uLumps * (vec2(lumps(here + vec2(0.12, 0.0)) - lumps(here - vec2(0.12, 0.0)), lumps(here + vec2(0.0, 0.12)) - lumps(here - vec2(0.0, 0.12))) * 1.5
+                  + vec2(lumps(moved + vec2(0.15, 0.0)) - lumps(moved - vec2(0.15, 0.0)), lumps(moved + vec2(0.0, 0.15)) - lumps(moved - vec2(0.0, 0.15))) * 1.3);
   if (vDent.w > 0.02) n.xy -= vDent.w * vec2(print(vLocal + vec2(1.0, 0.0)) - print(vLocal - vec2(1.0, 0.0)), print(vLocal + vec2(0.0, 1.0)) - print(vLocal - vec2(0.0, 1.0))) * 0.7;
   n = normalize(n);
   // two soft lights: hot pink from the bottom right, blue-violet from the top left
@@ -776,7 +789,7 @@ function buildForms() {
     const z = depth(c), at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
     // every frame the clay has been handled again: the outline shifts a hair, differently each time
     const base = rounded(c.show, 2).map((q, i) => {
-      const boil = 1 + (noise(c.seed + i * 0.4, still * 3.7) - 0.5) * 2 * BOIL / max(6, Math.hypot(q.x - at.x, q.y - at.y));
+      const boil = 1 + (noise(c.seed + i * 0.22, still * 3.7) - 0.5) * 2 * BOIL / max(6, Math.hypot(q.x - at.x, q.y - at.y));
       return { x: at.x + (q.x - at.x) * big * boil, y: at.y + (q.y - at.y) * big * boil };
     });
     const m = base.length, a = area(base), turn = a > 0 ? 1 : -1;
@@ -861,9 +874,17 @@ function paint() {
       const half = wide * pow(Math.sin(PI * (0.25 + 0.75 * line[i].t)), 0.7);
       edge.push({ x: -(b.y - a.y) / L * half, y: (b.x - a.x) / L * half });
     }
+    // drawn as one closed curve through the points, so there is not a corner anywhere on it
+    const ring = [];
+    for (let i = 0; i < line.length; i++) ring.push({ x: line[i].x + edge[i].x, y: line[i].y + edge[i].y });
+    for (let i = line.length - 1; i >= 0; i--) ring.push({ x: line[i].x - edge[i].x, y: line[i].y - edge[i].y });
+    const last = ring[ring.length - 1];
     g.beginPath();
-    for (let i = 0; i < line.length; i++) g.lineTo(line[i].x + edge[i].x, line[i].y + edge[i].y);
-    for (let i = line.length - 1; i >= 0; i--) g.lineTo(line[i].x - edge[i].x, line[i].y - edge[i].y);
+    g.moveTo((last.x + ring[0].x) / 2, (last.y + ring[0].y) / 2);
+    for (let i = 0; i < ring.length; i++) {
+      const next = ring[(i + 1) % ring.length];
+      g.quadraticCurveTo(ring[i].x, ring[i].y, (ring[i].x + next.x) / 2, (ring[i].y + next.y) / 2);
+    }
     g.fill();
   }
   if (!gl) return flat(g);
@@ -896,6 +917,7 @@ function paint() {
   set(bodyShader, 'uTime', millis() / 1000);
   set(bodyShader, 'uBoil', floor(millis() / 1000 * FPS) % 997, BOIL);
   set(bodyShader, 'uRough', ROUGH);
+  set(bodyShader, 'uLumps', LUMPS);
   set(bodyShader, 'uGrain', GRAIN);
   set(bodyShader, 'uDim', DIM);
   set(bodyShader, 'uShine', SHINE);
