@@ -12,7 +12,7 @@ const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or
 const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
 const DIM = 0.12;                         // how far the farthest cells sink into the dark, 0 to 1
 const SHADOW = 0.5;                       // strength of the shadow a near cell casts on the ones behind
-const ROUGH = 0.16;                        // rough clay bumps in the surface, 0 to 1
+const ROUGH = 0.07;                        // rough clay bumps in the surface, 0 to 1
 const GRAIN = 0.07;                       // film grain on the cells, 0 to 1
 const SHINE = 0.04;      // strength of the soft sheen where the pink light glances off, 0 to 1
 const CALM = 0.3;        // how quickly the drawn outline follows the physics: lower is calmer but laggier
@@ -27,7 +27,7 @@ const FPS = 12;            // the picture is held on twelve frames a second, lik
 const BOIL_FPS = 3;        // how often the clay re-settles into new lumps: slower than the picture, so it is calm
 const BOIL = 0.7;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
 const MARKS = 0;           // thumbprints where a cell gets pushed: off, he did not like them (1 turns them on)
-const LUMPS = 0.45;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
+const LUMPS = 0.18;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
 const SPLOSH = 1;          // how much splosh flies off a cut: 1 is two or three blobs, 0 is none
 const GAPE = 0.1;         // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
@@ -737,7 +737,11 @@ void main() {
   // plasticine: matte and mottled. The unevenness is in how light or dark each patch is, at
   // three sizes, not in bumps catching the light, because bumps lit from one side always
   // smear into lines across the light
-  lit *= 0.8 + 0.16 * lumps(q * 0.021 + 5.0) + 0.16 * lumps(mat2(0.6, 0.8, -0.8, 0.6) * q * 0.09 + 19.0) + 0.1 * lumps(mat2(-0.8, 0.6, -0.6, -0.8) * q * 0.33 + 47.0);
+  // ...and irregular: the pattern is dragged about by a slower one, so patches come out as
+  // odd smears and blots of every size, and some areas are busy while others stay plain
+  vec2 dragged = q + 55.0 * (vec2(lumps(q * 0.011 + 3.0), lumps(q * 0.011 + 61.0)) - 0.5);
+  float busy = smoothstep(0.3, 0.7, lumps(q * 0.016 + 27.0));
+  lit *= 0.82 + 0.2 * lumps(dragged * 0.024 + 5.0) + mix(0.06, 0.22, busy) * lumps(mat2(0.6, 0.8, -0.8, 0.6) * dragged * 0.085 + 19.0) + mix(0.03, 0.12, busy) * lumps(mat2(-0.8, 0.6, -0.6, -0.8) * dragged * 0.3 + 47.0);
   // contact shade right at the rim, and far cells a little darker
   lit *= mix(0.55, 1.0, smoothstep(0.0, 0.35, height));
   lit *= 1.0 - uDim * (1.0 - vNear);
