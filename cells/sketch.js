@@ -28,7 +28,6 @@ const BOIL = 1.6;          // how much the clay shifts between frames, px: the h
 const MARKS = 0;           // thumbprints where a cell gets pushed: off, he did not like them (1 turns them on)
 const LUMPS = 0.8;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
 const SPLOSH = 1;          // how much splosh flies off a cut: 1 is two or three blobs, 0 is none
-const CUT = ['#FF78D2', '#D858E6', '#9A3CDC', '#5A22B4', '#2A1078'];   // the groove's wall, from the lit lip down into the dark
 const GAPE = 0.1;         // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
@@ -662,8 +661,10 @@ const BODY = `#version 300 es
 precision highp float;
 in float vIn; in vec2 vInward; in vec2 vLocal; in float vTone; in float vDome; in float vSeed; in float vLayer; in float vNear; in vec4 vDent;
 uniform vec2 uBoil;
-uniform float uLayers, uTime, uRough, uGrain, uDim, uShine, uRound, uLumps;
-uniform vec3 uKey, uFill, uAmbient;
+uniform float uLayers, uTime, uRough, uGrain, uDim, uShine, uRound, uLumps, uCutWide, uCutLayer;
+uniform vec3 uKey, uFill, uAmbient, uGround;
+uniform vec2 uCut[32];
+uniform int uCutN;
 out vec4 colour;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float lumps(vec2 p) {
@@ -693,6 +694,27 @@ void main() {
   vec2 here = q * 0.034, moved = q * 0.05 + vec2(hash(vec2(uBoil.x, 1.7)), hash(vec2(2.9, uBoil.x))) * 60.0;
   n.xy += uLumps * (vec2(lumps(here + vec2(0.12, 0.0)) - lumps(here - vec2(0.12, 0.0)), lumps(here + vec2(0.0, 0.12)) - lumps(here - vec2(0.0, 0.12))) * 1.5
                   + vec2(lumps(moved + vec2(0.15, 0.0)) - lumps(moved - vec2(0.15, 0.0)), lumps(moved + vec2(0.0, 0.15)) - lumps(moved - vec2(0.0, 0.15))) * 1.3);
+  // the cut: a round-bottomed groove pressed right through this cell along the blade's path.
+  // Its walls are real slopes, so the same two lights and the same clay texture run down into it.
+  float shade = 1.0, through = 0.0;
+  if (uCutN > 1 && abs(vLayer - uCutLayer) < 0.5) {
+    float best = 1e9;
+    vec2 away = vec2(0.0, 1.0);
+    for (int i = 0; i < 31; i++) {
+      if (i >= uCutN - 1) break;
+      vec2 a = uCut[i], ab = uCut[i + 1] - a;
+      vec2 v = vLocal - (a + ab * clamp(dot(vLocal - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0));
+      float d2 = dot(v, v);
+      if (d2 < best) { best = d2; away = v; }
+    }
+    float d = sqrt(best) / (uCutWide * 0.5);          // 0 down the middle, 1 at the lip
+    vec2 out2 = away / max(sqrt(best), 1e-3);
+    float wall = smoothstep(1.0, 0.3, d);              // how far down the wall
+    n.xy -= out2 * wall * 3.2;                         // the wall slopes down toward the middle
+    n.xy += out2 * smoothstep(1.5, 1.0, d) * (1.0 - wall) * 0.55;   // clay pushed up into a soft lip beside it
+    shade = mix(1.0, 0.5, wall * wall);                // darker the deeper
+    through = smoothstep(0.42, 0.3, d);                // the bottom is cut right through
+  }
   if (vDent.w > 0.02) n.xy -= vDent.w * vec2(print(vLocal + vec2(1.0, 0.0)) - print(vLocal - vec2(1.0, 0.0)), print(vLocal + vec2(0.0, 1.0)) - print(vLocal - vec2(0.0, 1.0))) * 0.7;
   n = normalize(n);
   // two soft lights: hot pink from the bottom right, blue-violet from the top left
@@ -705,6 +727,7 @@ void main() {
   // contact shade right at the rim, and far cells a little darker
   lit *= mix(0.55, 1.0, smoothstep(0.0, 0.35, height));
   lit *= 1.0 - uDim * (1.0 - vNear);
+  lit = mix(lit * shade, uGround, through);
   // film grain, a new pattern 12 times a second
   lit += (hash(gl_FragCoord.xy + floor(uTime * 12.0) * 17.0) - 0.5) * uGrain;
   colour = vec4(lit, 1.0);
@@ -785,6 +808,7 @@ function buildForms() {
   let k = 0, e = 0;
   const still = floor(millis() / 1000 * FPS);
   order.forEach((c, rank) => {
+    c.layer = order.length - 1 - rank;
     if (rank === cells.length) casters = e;     // splosh casts no shadow
     // drawn softer than the physics outline, and bigger the nearer it is, so near cells lap over far ones
     const z = depth(c), at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
@@ -858,40 +882,8 @@ function buildForms() {
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 
 function paint() {
-  // the slit opening behind the blade, on the see-through canvas on top
   clear();
   const g = drawingContext;
-  g.strokeStyle = GROUND;
-  g.lineCap = g.lineJoin = 'round';
-  for (const c of cells) if (c.cut && c.cut.path.length > 1) {
-    // placed on the cell as drawn (near cells are drawn bigger)
-    const at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * depth(c) + 0.06;
-    const line = tear(c.cut.path, c.cut.seed, c).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big, t: q.t }));
-    // a rounded groove pressed through the clay, the same width all the way, round at the end.
-    // It is carved, not painted: the wall facing the pink light catches it, the rest of the
-    // wall falls away into violet shade, and the black is only the floor at the bottom.
-    const W = 2 * constrain(sqrt(abs(area(c.p))) * GAPE, 4, 16);
-    const run = (width, colour, slide) => {
-      g.lineWidth = width;
-      g.strokeStyle = colour;
-      g.beginPath();
-      g.moveTo(line[0].x + slide, line[0].y + slide);
-      for (let i = 1; i < line.length - 1; i++) g.quadraticCurveTo(line[i].x + slide, line[i].y + slide, (line[i].x + line[i + 1].x) / 2 + slide, (line[i].y + line[i + 1].y) / 2 + slide);
-      g.lineTo(line[line.length - 1].x + slide, line[line.length - 1].y + slide);
-      g.stroke();
-    };
-    // only inside the cell, so the groove runs off its edge where the blade came in
-    g.save();
-    g.beginPath();
-    for (const q of chaikin(rounded(c.show, 2))) g.lineTo(at.x + (q.x - at.x) * big, at.y + (q.y - at.y) * big);
-    g.clip();
-    run(W * 1.14, 'rgba(20, 4, 60, 0.3)', W * 0.06);       // the surface dips a little toward the groove
-    // the walls, stepping down from the side that faces the light into the dark, each step slid
-    // a little further from the light so the lit side is the wide one
-    CUT.forEach((colour, i) => run(W * (1 - i * 0.125), colour, W * 0.022 * i));
-    run(W * 0.36, GROUND, W * 0.11);                       // the floor
-    g.restore();
-  }
   if (!gl) return flat(g);
 
   const px = min(window.devicePixelRatio || 1, 2), w = round(width * px), h = round(height * px);
@@ -923,6 +915,27 @@ function paint() {
   set(bodyShader, 'uBoil', floor(millis() / 1000 * FPS) % 997, BOIL);
   set(bodyShader, 'uRough', ROUGH);
   set(bodyShader, 'uLumps', LUMPS);
+  set(bodyShader, 'uGround', ...ground);
+  // the cut the blade is making right now, handed to the shader so it can carve it into that cell
+  const open = cells.find(c => c.cut && c.cut.path.length > 1), groove = new Float32Array(64);
+  let points = 0;
+  if (open) {
+    const at = centroid(open.show), big = 1 - DEPTH / 2 + DEPTH * depth(open) + 0.06;
+    const line = tear(open.cut.path, open.cut.seed, open).map(q => ({ x: (q.x - at.x) * big, y: (q.y - at.y) * big }));
+    const W = 2 * constrain(sqrt(abs(area(open.p))) * GAPE, 4, 16);
+    // start it outside the cell, so the groove runs clean off the edge where the blade came in
+    const second = line[min(2, line.length - 1)], L = Math.hypot(second.x - line[0].x, second.y - line[0].y) || 1;
+    const all = [{ x: line[0].x - (second.x - line[0].x) / L * W, y: line[0].y - (second.y - line[0].y) / L * W }, ...line];
+    points = min(32, all.length);
+    for (let i = 0; i < points; i++) {
+      const q = all[round(i * (all.length - 1) / (points - 1))];
+      groove[i * 2] = q.x; groove[i * 2 + 1] = q.y;
+    }
+    set(bodyShader, 'uCutWide', W);
+    set(bodyShader, 'uCutLayer', open.layer);
+  }
+  gl.uniform2fv(gl.getUniformLocation(bodyShader, 'uCut'), groove);
+  gl.uniform1i(gl.getUniformLocation(bodyShader, 'uCutN'), points);
   set(bodyShader, 'uGrain', GRAIN);
   set(bodyShader, 'uDim', DIM);
   set(bodyShader, 'uShine', SHINE);
