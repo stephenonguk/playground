@@ -24,6 +24,7 @@ const HIT = 0.35;        // slowest approach, px per step, that counts as a hit 
 const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full bounce
 const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a share of the cell's size
 const FPS = 12;            // the picture is held on twelve frames a second, like stop-motion; the physics runs smooth underneath
+const BOIL_FPS = 3;        // how often the clay re-settles into new lumps: slower than the picture, so it is calm
 const BOIL = 1.6;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
 const MARKS = 0;           // thumbprints where a cell gets pushed: off, he did not like them (1 turns them on)
 const LUMPS = 0.8;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
@@ -806,7 +807,7 @@ function buildForms() {
   // splosh goes last, in front of everything
   const order = [...cells].sort((a, b) => depth(a) - depth(b)).concat(drops.map(dropShape));
   let k = 0, e = 0;
-  const still = floor(millis() / 1000 * FPS);
+  const still = floor(millis() / 1000 * BOIL_FPS);
   order.forEach((c, rank) => {
     c.layer = order.length - 1 - rank;
     if (rank === cells.length) casters = e;     // splosh casts no shadow
@@ -912,7 +913,7 @@ function paint() {
   set(bodyShader, 'uCasting', 0);
   set(bodyShader, 'uLayers', cells.length + drops.length);
   set(bodyShader, 'uTime', millis() / 1000);
-  set(bodyShader, 'uBoil', floor(millis() / 1000 * FPS) % 997, BOIL);
+  set(bodyShader, 'uBoil', floor(millis() / 1000 * BOIL_FPS) % 997, BOIL);
   set(bodyShader, 'uRough', ROUGH);
   set(bodyShader, 'uLumps', LUMPS);
   set(bodyShader, 'uGround', ...ground);
