@@ -28,7 +28,8 @@ const BOIL = 1.6;          // how much the clay shifts between frames, px: the h
 const MARKS = 0;           // thumbprints where a cell gets pushed: off, he did not like them (1 turns them on)
 const LUMPS = 0.8;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
 const SPLOSH = 1;          // how much splosh flies off a cut: 1 is two or three blobs, 0 is none
-const GAPE = 0.08;        // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
+const CUT = ['#FF78D2', '#D858E6', '#9A3CDC', '#5A22B4', '#2A1078'];   // the groove's wall, from the lit lip down into the dark
+const GAPE = 0.1;         // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
 const SWELL = 0.16;      // how much the halves puff up as they part
@@ -866,13 +867,30 @@ function paint() {
     // placed on the cell as drawn (near cells are drawn bigger)
     const at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * depth(c) + 0.06;
     const line = tear(c.cut.path, c.cut.seed, c).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big, t: q.t }));
-    // a rounded stroke run through the clay: the same width all the way, round at both ends
-    g.lineWidth = 2 * constrain(sqrt(abs(area(c.p))) * GAPE, 4, 16);
+    // a rounded groove pressed through the clay, the same width all the way, round at the end.
+    // It is carved, not painted: the wall facing the pink light catches it, the rest of the
+    // wall falls away into violet shade, and the black is only the floor at the bottom.
+    const W = 2 * constrain(sqrt(abs(area(c.p))) * GAPE, 4, 16);
+    const run = (width, colour, slide) => {
+      g.lineWidth = width;
+      g.strokeStyle = colour;
+      g.beginPath();
+      g.moveTo(line[0].x + slide, line[0].y + slide);
+      for (let i = 1; i < line.length - 1; i++) g.quadraticCurveTo(line[i].x + slide, line[i].y + slide, (line[i].x + line[i + 1].x) / 2 + slide, (line[i].y + line[i + 1].y) / 2 + slide);
+      g.lineTo(line[line.length - 1].x + slide, line[line.length - 1].y + slide);
+      g.stroke();
+    };
+    // only inside the cell, so the groove runs off its edge where the blade came in
+    g.save();
     g.beginPath();
-    g.moveTo(line[0].x, line[0].y);
-    for (let i = 1; i < line.length - 1; i++) g.quadraticCurveTo(line[i].x, line[i].y, (line[i].x + line[i + 1].x) / 2, (line[i].y + line[i + 1].y) / 2);
-    g.lineTo(line[line.length - 1].x, line[line.length - 1].y);
-    g.stroke();
+    for (const q of chaikin(rounded(c.show, 2))) g.lineTo(at.x + (q.x - at.x) * big, at.y + (q.y - at.y) * big);
+    g.clip();
+    run(W * 1.14, 'rgba(20, 4, 60, 0.3)', W * 0.06);       // the surface dips a little toward the groove
+    // the walls, stepping down from the side that faces the light into the dark, each step slid
+    // a little further from the light so the lit side is the wide one
+    CUT.forEach((colour, i) => run(W * (1 - i * 0.125), colour, W * 0.022 * i));
+    run(W * 0.36, GROUND, W * 0.11);                       // the floor
+    g.restore();
   }
   if (!gl) return flat(g);
 
