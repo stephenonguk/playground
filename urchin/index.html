@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script src="../lib/gate.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Spiky · Stephen's Playground</title>
+  <link rel="icon" href="../motion-slider/glyph.svg">
+  <link rel="stylesheet" href="../lib/solar.css">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
+    .back { position: fixed; z-index: 5; top: 24px; left: 24px; }
+    .back:hover { background: #2A2929; }
+    .back:focus-visible { outline-color: var(--white); }
+    .embedded .back { display: none; }
+    #note { position: fixed; inset: auto 0 24px; text-align: center; font: 16px/1.4 var(--sans); color: #fff; }
+    @media (max-width: 720px) { .back { top: 16px; left: 16px; } }
+  </style>
+  <script>
+    if (location.search.includes('preview') || window.top !== window) document.documentElement.classList.add('embedded');
+  </script>
+</head>
+<body>
+  <a class="back solar-back" href="../" title="Back to the Playground">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="arrow" d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    <span>Back</span>
+  </a>
+  <h1 class="sr-only">Spiky</h1>
+  <p id="note" hidden></p>
+  <canvas id="c"></canvas>
+  <script src="urchin.js?v=35"></script>
+</body>
+</html>
