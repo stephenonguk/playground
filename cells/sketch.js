@@ -12,9 +12,9 @@ const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or
 const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
 const DIM = 0.12;                         // how far the farthest cells sink into the dark, 0 to 1
 const SHADOW = 0.5;                       // strength of the shadow a near cell casts on the ones behind
-const ROUGH = 0.3;                        // rough clay bumps in the surface, 0 to 1
+const ROUGH = 0.42;                        // rough clay bumps in the surface, 0 to 1
 const GRAIN = 0.07;                       // film grain on the cells, 0 to 1
-const SHINE = 0.14;      // strength of the soft sheen where the pink light glances off, 0 to 1
+const SHINE = 0.04;      // strength of the soft sheen where the pink light glances off, 0 to 1
 const CALM = 0.3;        // how quickly the drawn outline follows the physics: lower is calmer but laggier
 const STIFF = 0.15;      // how quickly a cell eases back to its shape
 const PULL = 0.002;      // how hard the cluster is pulled to the middle
@@ -25,9 +25,9 @@ const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full
 const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a share of the cell's size
 const FPS = 12;            // the picture is held on twelve frames a second, like stop-motion; the physics runs smooth underneath
 const BOIL_FPS = 3;        // how often the clay re-settles into new lumps: slower than the picture, so it is calm
-const BOIL = 1.6;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
+const BOIL = 0.7;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
 const MARKS = 0;           // thumbprints where a cell gets pushed: off, he did not like them (1 turns them on)
-const LUMPS = 0.8;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
+const LUMPS = 0.45;          // big soft lumps in the clay that are different on every held frame: the stop-motion boil
 const SPLOSH = 1;          // how much splosh flies off a cut: 1 is two or three blobs, 0 is none
 const GAPE = 0.1;         // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
@@ -720,11 +720,14 @@ void main() {
   n = normalize(n);
   // two soft lights: hot pink from the bottom right, blue-violet from the top left
   vec3 keyFrom = normalize(vec3(0.66, 0.56, 0.5)), fillFrom = normalize(vec3(-0.68, -0.56, 0.46));
-  float key = pow(max(dot(n, keyFrom) * 0.6 + 0.4, 0.0), 1.6), fill = pow(max(dot(n, fillFrom) * 0.6 + 0.4, 0.0), 1.6);
+  float key = pow(max(dot(n, keyFrom) * 0.68 + 0.32, 0.0), 2.1), fill = pow(max(dot(n, fillFrom) * 0.68 + 0.32, 0.0), 2.1);
   vec3 lit = uAmbient + uKey * key * (1.0 + vTone * 0.7) + uFill * fill * (1.0 - vTone * 0.7);
   // a soft sheen where the pink light glances off
   float sheen = pow(max(dot(n, normalize(keyFrom + vec3(0.0, 0.0, 1.0))), 0.0), 7.0);
   lit += vec3(1.0, 0.72, 0.9) * sheen * uShine;
+  // plasticine: matte, with the faint marbling and kneaded streaks of clay that has been worked by hand
+  vec2 knead = mat2(0.8, -0.6, 0.6, 0.8) * q;
+  lit *= 0.93 + 0.18 * skin(q * 0.6) + 0.1 * (lumps(knead * vec2(0.035, 0.22)) - 0.5);
   // contact shade right at the rim, and far cells a little darker
   lit *= mix(0.55, 1.0, smoothstep(0.0, 0.35, height));
   lit *= 1.0 - uDim * (1.0 - vNear);
