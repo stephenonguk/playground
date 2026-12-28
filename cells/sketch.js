@@ -23,6 +23,7 @@ const WOBBLE = 0.035;    // how much the outline breathes, as a share of its siz
 const HIT = 0.35;        // slowest approach, px per step, that counts as a hit and bounces
 const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full bounce
 const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a share of the cell's size
+const GAPE = 0.08;        // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
 const SWELL = 0.16;      // how much the halves puff up as they part
@@ -769,10 +770,12 @@ function paint() {
     // and where it went in, and placed on the cell as drawn (near cells are drawn bigger)
     const at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * depth(c) + 0.06;
     const line = tear(c.cut.path, c.cut.seed, c).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big, t: q.t }));
-    const wide = constrain(line.length * 0.5, 2, 5.5), edge = [];
+    // it gapes more the further the blade has gone, up to a share of the cell's size
+    const wide = min(line.length * 0.9, constrain(sqrt(abs(area(c.p))) * GAPE, 4, 16)), edge = [];
     for (let i = 0; i < line.length; i++) {
       const a = line[max(0, i - 1)], b = line[min(line.length - 1, i + 1)], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const half = wide * pow(Math.sin(PI * line[i].t), 0.7);
+      // open at the edge where the blade came in, widest a third of the way along, shut at the blade tip
+      const half = wide * pow(Math.sin(PI * (0.25 + 0.75 * line[i].t)), 0.7);
       edge.push({ x: -(b.y - a.y) / L * half, y: (b.x - a.x) / L * half });
     }
     g.beginPath();
