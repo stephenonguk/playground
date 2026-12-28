@@ -12,7 +12,7 @@ const TONES = [-0.45, -0.15, 0.15, 0.45]; // how far each cell leans blue (-) or
 const DEPTH = 0.2;                        // how much bigger the nearest cells are drawn than the farthest
 const DIM = 0.12;                         // how far the farthest cells sink into the dark, 0 to 1
 const SHADOW = 0.5;                       // strength of the shadow a near cell casts on the ones behind
-const ROUGH = 0.42;                        // rough clay bumps in the surface, 0 to 1
+const ROUGH = 0.16;                        // rough clay bumps in the surface, 0 to 1
 const GRAIN = 0.07;                       // film grain on the cells, 0 to 1
 const SHINE = 0.04;      // strength of the soft sheen where the pink light glances off, 0 to 1
 const CALM = 0.3;        // how quickly the drawn outline follows the physics: lower is calmer but laggier
@@ -668,11 +668,19 @@ uniform vec2 uCut[32];
 uniform int uCutN;
 out vec4 colour;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+// smooth random lumps with no grain direction: every grid corner pushes its own random way,
+// so nothing lines up along the grid the way plain blocky noise does
+vec2 push(vec2 i) { float a = hash(i) * 6.2832 + hash(i.yx + 7.3) * 3.1; return vec2(cos(a), sin(a)); }
 float lumps(vec2 p) {
-  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+  vec2 i = floor(p), f = fract(p), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = dot(push(i), f), b = dot(push(i + vec2(1, 0)), f - vec2(1, 0));
+  float c = dot(push(i + vec2(0, 1)), f - vec2(0, 1)), d = dot(push(i + vec2(1, 1)), f - vec2(1, 1));
+  return 0.5 + 0.7 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
-float skin(vec2 p) { return lumps(p * 0.045) * 0.5 + lumps(p * 0.13) * 0.3 + lumps(p * 0.4) * 0.2; }
+// two sizes of lump, each turned a different way and slid apart, so they never agree on a direction
+float skin(vec2 p) {
+  return lumps(mat2(0.8, 0.6, -0.6, 0.8) * p * 0.045) * 0.6 + lumps(mat2(0.28, -0.96, 0.96, 0.28) * p * 0.11 + 31.7) * 0.4;
+}
 // a thumbprint: a shallow bowl pressed into the clay, with the ridges of the print in it
 float print(vec2 p) {
   vec2 v = p - vDent.xy;
@@ -689,7 +697,8 @@ void main() {
   vec3 n = vec3(-normalize(vInward) * slope, 1.0);
   // rough clay: small real bumps in the surface, fixed to the cell
   // ...and shifted a touch on every held frame, the way handled clay never sits quite the same twice
-  vec2 q = vLocal + vSeed * 7.0 + (vec2(hash(vec2(uBoil.x, vSeed)), hash(vec2(vSeed, uBoil.x + 3.1))) - 0.5) * uBoil.y * 4.0;
+  float spun = vSeed * 2.399;
+  vec2 q = mat2(cos(spun), sin(spun), -sin(spun), cos(spun)) * vLocal + vSeed * 7.0 + (vec2(hash(vec2(uBoil.x, vSeed)), hash(vec2(vSeed, uBoil.x + 3.1))) - 0.5) * uBoil.y * 4.0;
   n.xy += uRough * vec2(skin(q + vec2(1.5, 0.0)) - skin(q - vec2(1.5, 0.0)), skin(q + vec2(0.0, 1.5)) - skin(q - vec2(0.0, 1.5))) * 2.4;
   // lumpy, hand-pressed clay: broad soft lumps, half of them staying put and half re-pressed on every held frame
   vec2 here = q * 0.034, moved = q * 0.05 + vec2(hash(vec2(uBoil.x, 1.7)), hash(vec2(2.9, uBoil.x))) * 60.0;
@@ -725,8 +734,10 @@ void main() {
   // a soft sheen where the pink light glances off
   float sheen = pow(max(dot(n, normalize(keyFrom + vec3(0.0, 0.0, 1.0))), 0.0), 7.0);
   lit += vec3(1.0, 0.72, 0.9) * sheen * uShine;
-  // plasticine: matte, with a faint soft marbling and no streaks
-  lit *= 0.94 + 0.12 * lumps(q * 0.02);
+  // plasticine: matte and mottled. The unevenness is in how light or dark each patch is, at
+  // three sizes, not in bumps catching the light, because bumps lit from one side always
+  // smear into lines across the light
+  lit *= 0.8 + 0.16 * lumps(q * 0.021 + 5.0) + 0.16 * lumps(mat2(0.6, 0.8, -0.8, 0.6) * q * 0.09 + 19.0) + 0.1 * lumps(mat2(-0.8, 0.6, -0.6, -0.8) * q * 0.33 + 47.0);
   // contact shade right at the rim, and far cells a little darker
   lit *= mix(0.55, 1.0, smoothstep(0.0, 0.35, height));
   lit *= 1.0 - uDim * (1.0 - vNear);
