@@ -860,32 +860,19 @@ function paint() {
   // the slit opening behind the blade, on the see-through canvas on top
   clear();
   const g = drawingContext;
-  g.fillStyle = GROUND;
+  g.strokeStyle = GROUND;
+  g.lineCap = g.lineJoin = 'round';
   for (const c of cells) if (c.cut && c.cut.path.length > 1) {
-    // an opening, not a line: widest behind the blade, closing to nothing at the blade tip
-    // and where it went in, and placed on the cell as drawn (near cells are drawn bigger)
+    // placed on the cell as drawn (near cells are drawn bigger)
     const at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * depth(c) + 0.06;
     const line = tear(c.cut.path, c.cut.seed, c).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big, t: q.t }));
-    // it gapes more the further the blade has gone, up to a share of the cell's size
-    const wide = min(line.length * 0.9, constrain(sqrt(abs(area(c.p))) * GAPE, 4, 16)), edge = [];
-    for (let i = 0; i < line.length; i++) {
-      const a = line[max(0, i - 1)], b = line[min(line.length - 1, i + 1)], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      // open at the edge where the blade came in, widest a third of the way along, shut at the blade tip
-      const half = wide * pow(Math.sin(PI * (0.25 + 0.75 * line[i].t)), 0.7);
-      edge.push({ x: -(b.y - a.y) / L * half, y: (b.x - a.x) / L * half });
-    }
-    // drawn as one closed curve through the points, so there is not a corner anywhere on it
-    const ring = [];
-    for (let i = 0; i < line.length; i++) ring.push({ x: line[i].x + edge[i].x, y: line[i].y + edge[i].y });
-    for (let i = line.length - 1; i >= 0; i--) ring.push({ x: line[i].x - edge[i].x, y: line[i].y - edge[i].y });
-    const last = ring[ring.length - 1];
+    // a rounded stroke run through the clay: the same width all the way, round at both ends
+    g.lineWidth = 2 * constrain(sqrt(abs(area(c.p))) * GAPE, 4, 16);
     g.beginPath();
-    g.moveTo((last.x + ring[0].x) / 2, (last.y + ring[0].y) / 2);
-    for (let i = 0; i < ring.length; i++) {
-      const next = ring[(i + 1) % ring.length];
-      g.quadraticCurveTo(ring[i].x, ring[i].y, (ring[i].x + next.x) / 2, (ring[i].y + next.y) / 2);
-    }
-    g.fill();
+    g.moveTo(line[0].x, line[0].y);
+    for (let i = 1; i < line.length - 1; i++) g.quadraticCurveTo(line[i].x, line[i].y, (line[i].x + line[i + 1].x) / 2, (line[i].y + line[i + 1].y) / 2);
+    g.lineTo(line[line.length - 1].x, line[line.length - 1].y);
+    g.stroke();
   }
   if (!gl) return flat(g);
 
