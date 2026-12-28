@@ -23,6 +23,10 @@ const WOBBLE = 0.035;    // how much the outline breathes, as a share of its siz
 const HIT = 0.35;        // slowest approach, px per step, that counts as a hit and bounces
 const REBOUND = 0.8;     // bounce: 0 = cells stop dead when they meet, 1 = full bounce
 const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a share of the cell's size
+const FPS = 12;            // the picture is held on twelve frames a second, like stop-motion; the physics runs smooth underneath
+const BOIL = 0.8;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
+const MARKS = 1;           // how deep the thumbprints are where a cell gets pushed: 0 is none
+const SPLOSH = 1;          // how much splosh flies off a cut: 0 is none, 2 is messy
 const GAPE = 0.08;        // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
@@ -42,7 +46,7 @@ const SMALLEST = 0.0009;
 const PREVIEW = location.search.includes('preview');
 
 let GAP = 12;            // black space kept between cells, px (set from the window size)
-let cells, blade, owed, clock, pulses, auto, rest, squeeze = 1;
+let cells, blade, owed, clock, pulses, auto, rest, squeeze = 1, drops = [], shown = -1;
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
@@ -66,6 +70,7 @@ function reset() {
   owed = 0;
   clock = 0;
   pulses = [];
+  drops = [];
   auto = null;
   rest = 50;
 }
@@ -96,7 +101,9 @@ function makeCell(pts, goal, vx = 0, vy = 0) {
     show: pts.map(q => ({ x: q.x, y: q.y })),   // what is drawn: the outline, eased (see settle)
     rest: pts.map(q => ({ x: q.x - c.x, y: q.y - c.y })),
     goal, vx, vy, jx: 0, jy: 0,
-    tone: 0, z: random(), heal: 0, pop: 0, spin: 0, cut: null, round: false, seed: random(1000)
+    tone: 0, z: random(), heal: 0, pop: 0, spin: 0, cut: null,
+    round: false, seed: random(1000),
+    dent: { x: 0, y: 0, r: 1, s: 0 },         // the latest thumbprint: where (from the middle), how big, how fresh
   };
 }
 
@@ -164,6 +171,45 @@ function soften(pts) {
   return p.map(q => ({ x: c.x + (q.x - c.x) * s, y: c.y + (q.y - c.y) * s }));
 }
 
+// ---------- splosh ----------
+
+// Little blobs of the cell flung off by the blade. `forward` is how much of the fling follows
+// the blade (1 where it bursts out of the far side) against sideways off the cut.
+function splosh(c, x, y, dx, dy, count, forward) {
+  const L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, size = constrain(sqrt(abs(area(c.p))) / 110, 0.45, 1.2);
+  for (let i = 0; i < count && drops.length < 70; i++) {
+    const side = random(-1, 1) * (1.2 + 2.2 * (1 - forward)), along = random(0.8, 4.2) * forward + random(-0.6, 0.6);
+    drops.push({
+      x: x + random(-3, 3), y: y + random(-3, 3),
+      vx: ux * along - uy * side, vy: uy * along + ux * side - random(0.6, 1.8),   // a little upward, then it falls
+      r: random(2.6, 8) * size, life: 1, fade: random(0.9, 1.5), tone: c.tone, seed: random(1000),
+    });
+  }
+}
+
+// they fly, fall and shrink away to nothing
+function fall(dt) {
+  for (const d of drops) {
+    d.vy += 0.3;
+    d.vx *= 0.985;
+    d.x += d.vx;
+    d.y += d.vy;
+    d.life -= dt * d.fade;
+  }
+  drops = drops.filter(d => d.life > 0 && d.y < height + 20);
+}
+
+// a drop as an outline the renderer can dome like any cell: a blob stretched the way it is going
+function dropShape(d) {
+  const speed = Math.hypot(d.vx, d.vy), stretch = min(0.7, speed * 0.07), dir = atan2(d.vy, d.vx);
+  const r = d.r * pow(constrain(d.life * 2.5, 0, 1), 0.6), co = Math.cos(dir), si = Math.sin(dir), show = [];
+  for (let i = 0; i < 12; i++) {
+    const a = TWO_PI * i / 12, lx = Math.cos(a) * r * (1 + stretch), ly = Math.sin(a) * r / (1 + stretch * 0.4);
+    show.push({ x: d.x + lx * co - ly * si, y: d.y + lx * si + ly * co });
+  }
+  return { show, z: 0.85, tone: d.tone, seed: d.seed, dent: { x: 0, y: 0, r: 1, s: 0 } };
+}
+
 // ---------- cutting ----------
 
 // A cut is not a ruler line. This takes the line the blade drew and lets it wander from side
@@ -205,14 +251,19 @@ function slice(c, a, b) {
     if (isIn && c.cut) {
       const two = divide(c, c.cut, h);
       c.cut = null;
-      if (two) return { two, t: h.t };
+      if (two) {
+        splosh(c, h.x, h.y, dx, dy, round(random(4, 8) * SPLOSH), 1);     // the blade bursts out the far side
+        return { two, t: h.t };
+      }
     } else if (!isIn) {
       c.cut = { edge: h.edge, path: [{ x: h.x, y: h.y }], seed: random(1000) };
     }
     isIn = !isIn;
   }
-  if (isIn && c.cut) c.cut.path.push({ x: b.x, y: b.y });
-  else c.cut = null;
+  if (isIn && c.cut) {
+    c.cut.path.push({ x: b.x, y: b.y });
+    if (random() < 0.55 * SPLOSH) splosh(c, b.x, b.y, dx, dy, 1, 0.3);
+  } else c.cut = null;
   return null;
 }
 
@@ -247,6 +298,9 @@ function divide(c, cut, out) {
     // along the cut, and a turn, the two halves turning opposite ways like a seam opening
     const shove = KICK * random(0.6, 1.4), along = random(-0.35, 0.35) * KICK;
     const piece = makeCell(pts, c.goal * random(SIZES[0], SIZES[1]), c.vx + nx * way * shove - ny * along, c.vy + ny * way * shove + nx * along);
+    // a thumbprint on the side that was just pushed off the seam
+    const R = sqrt(abs(area(q)) / PI);
+    press(piece, -nx * way * R * 0.35 + random(-0.15, 0.15) * R, -ny * way * R * 0.35 + random(-0.15, 0.15) * R, R, 1);
     piece.spin = way * hinge * SWING * random(0.5, 1.3) * constrain(sqrt(abs(area(q))) / 90, 0.2, 1);   // small pieces turn less: in a crowd they would catch
     piece.tone = c.tone;                       // pieces keep their parent's tone
     // its own shape to settle into: an oval part and a three-sided part, each turned at random
@@ -288,6 +342,7 @@ function keyPressed() { if (key === 'r' || key === 'R') reset(); }
 function windowResized() {
   const dx = (windowWidth - width) / 2, dy = (windowHeight - height) / 2;
   resizeCanvas(windowWidth, windowHeight);
+  shown = -1;
   for (const c of cells) for (const q of [...c.p, ...c.show]) { q.x += dx; q.y += dy; }
 }
 
@@ -302,6 +357,7 @@ function step(dt) {
     if (c.cut) continue;                       // a cell holds still while the blade is in it
     grow(c, c.goal * shrink, dt);
     c.pop *= exp(-dt * 5);
+    c.dent.s *= exp(-dt * 0.4);                 // marks slowly smooth out
     // a freshly cut half is still turning from the cut
     if (abs(c.spin) > 0.0005) {
       const m = centroid(c.p), co = Math.cos(c.spin), si = Math.sin(c.spin);
@@ -326,6 +382,7 @@ function step(dt) {
   }
   bounce();
   settle();
+  fall(dt);
 }
 
 // the drawn outline follows the physics outline a few frames behind, which takes out the
@@ -503,6 +560,11 @@ function pushOut(q, a, b) {
 
 // everything that pushed a cell this step adds up to one direction: if the cell was
 // travelling into it, turn that part of its speed around
+// leave a thumbprint in a cell, unless a fresher one is already there
+function press(c, x, y, R, strength) {
+  if (c.dent.s > strength * 0.7) return;
+  c.dent = { x, y, r: constrain(R * random(0.32, 0.46), 5, 30), s: strength };
+}
 function bounce() {
   for (const c of cells) {
     const L = Math.hypot(c.jx, c.jy);
@@ -512,6 +574,7 @@ function bounce() {
       // otherwise they would be bounced every single frame and buzz
       if (into < 0) {
         const back = into < -HIT ? 1 + REBOUND : 1;
+        if (into < -HIT && c.r) press(c, -nx * c.r * 0.5, -ny * c.r * 0.5, c.r, min(1, 0.35 - into * 0.6));   // a hit leaves a mark on that side
         c.vx -= back * into * nx;
         c.vy -= back * into * ny;
       }
@@ -548,7 +611,9 @@ function draw() {
     step(1 / 60);
     owed -= 1 / 60;
   }
-  paint();
+  // stop-motion: a new picture only twelve times a second, held in between
+  const frame = floor(millis() / 1000 * FPS);
+  if (frame !== shown) { shown = frame; paint(); }
 }
 
 // how near a cell is, 0 far to 1 near. It never changes, so which cell is in front of
@@ -562,15 +627,16 @@ function depth(c) {
 // dome gives the way the surface faces, and the two lights are worked out from that per pixel.
 // The dome is built from one strip per outline edge, each running inward; where strips from
 // different edges cover the same pixel the lowest one wins, which is the one from the nearest edge.
-let gl, bodyShader, shadowShader, vertexBuffer, indexBuffer, glCanvas;
+let gl, bodyShader, shadowShader, vertexBuffer, indexBuffer, glCanvas, casters = 0;
 let vertexData = new Float32Array(1 << 18), indexData = new Uint32Array(1 << 16), formFloats = 0;
-const FLOATS = 12;       // per corner: x, y, distance in, tone | inward x, y, dome radius, seed | centre x, y, layer, depth
+const FLOATS = 16;       // per corner: x, y, distance in, tone | inward x, y, dome radius, seed | centre x, y, layer, depth | thumbprint x, y, size, strength
 
 const VERTEX = `#version 300 es
-in vec4 aA; in vec4 aB; in vec4 aC;
+in vec4 aA; in vec4 aB; in vec4 aC; in vec4 aD;
 uniform vec2 uSize; uniform float uCasting;
-out float vIn; out vec2 vInward; out vec2 vLocal; out float vTone; out float vDome; out float vSeed; out float vLayer; out float vNear;
+out float vIn; out vec2 vInward; out vec2 vLocal; out float vTone; out float vDome; out float vSeed; out float vLayer; out float vNear; out vec4 vDent;
 void main() {
+  vDent = aD;
   vec2 pos = aA.xy;
   float d = aA.z;
   if (uCasting > 0.5) {
@@ -585,7 +651,8 @@ void main() {
 
 const BODY = `#version 300 es
 precision highp float;
-in float vIn; in vec2 vInward; in vec2 vLocal; in float vTone; in float vDome; in float vSeed; in float vLayer; in float vNear;
+in float vIn; in vec2 vInward; in vec2 vLocal; in float vTone; in float vDome; in float vSeed; in float vLayer; in float vNear; in vec4 vDent;
+uniform vec2 uBoil;
 uniform float uLayers, uTime, uRough, uGrain, uDim, uShine, uRound;
 uniform vec3 uKey, uFill, uAmbient;
 out vec4 colour;
@@ -595,6 +662,13 @@ float lumps(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
 }
 float skin(vec2 p) { return lumps(p * 0.045) * 0.5 + lumps(p * 0.13) * 0.3 + lumps(p * 0.4) * 0.2; }
+// a thumbprint: a shallow bowl pressed into the clay, with the ridges of the print in it
+float print(vec2 p) {
+  vec2 v = p - vDent.xy;
+  float d = length(v) / max(vDent.z, 1.0), m = clamp(1.0 - d * d, 0.0, 1.0);
+  m *= m;
+  return m * (sin(length(v * vec2(1.0, 1.4)) * 1.5 + vSeed) * 0.6 - vDent.z * 0.42);
+}
 void main() {
   // the dome: flat-ish on top, rolling over steeply to the edge
   float t = clamp(1.0 - vIn / vDome, 0.0, 1.0);
@@ -603,8 +677,10 @@ void main() {
   float slope = uRound * 2.5 * pow(t, 1.5);
   vec3 n = vec3(-normalize(vInward) * slope, 1.0);
   // rough clay: small real bumps in the surface, fixed to the cell
-  vec2 q = vLocal + vSeed * 7.0;
+  // ...and shifted a touch on every held frame, the way handled clay never sits quite the same twice
+  vec2 q = vLocal + vSeed * 7.0 + (vec2(hash(vec2(uBoil.x, vSeed)), hash(vec2(vSeed, uBoil.x + 3.1))) - 0.5) * uBoil.y * 4.0;
   n.xy += uRough * vec2(skin(q + vec2(1.5, 0.0)) - skin(q - vec2(1.5, 0.0)), skin(q + vec2(0.0, 1.5)) - skin(q - vec2(0.0, 1.5))) * 2.4;
+  if (vDent.w > 0.02) n.xy -= vDent.w * vec2(print(vLocal + vec2(1.0, 0.0)) - print(vLocal - vec2(1.0, 0.0)), print(vLocal + vec2(0.0, 1.0)) - print(vLocal - vec2(0.0, 1.0))) * 0.7;
   n = normalize(n);
   // two soft lights: hot pink from the bottom right, blue-violet from the top left
   vec3 keyFrom = normalize(vec3(0.66, 0.56, 0.5)), fillFrom = normalize(vec3(-0.68, -0.56, 0.46));
@@ -651,7 +727,7 @@ function startGL() {
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
       gl.attachShader(program, shader);
     }
-    ['aA', 'aB', 'aC'].forEach((name, i) => gl.bindAttribLocation(program, i, name));
+    ['aA', 'aB', 'aC', 'aD'].forEach((name, i) => gl.bindAttribLocation(program, i, name));
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     return program;
@@ -661,7 +737,7 @@ function startGL() {
   vertexBuffer = gl.createBuffer();
   indexBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     gl.enableVertexAttribArray(i);
     gl.vertexAttribPointer(i, 4, gl.FLOAT, false, FLOATS * 4, i * 16);
   }
@@ -691,12 +767,19 @@ function inwards(p, turn) {
 
 // the strips for every cell, nearest cells in the lowest layers
 function buildForms() {
-  const order = [...cells].sort((a, b) => depth(a) - depth(b));
+  // splosh goes last, in front of everything
+  const order = [...cells].sort((a, b) => depth(a) - depth(b)).concat(drops.map(dropShape));
   let k = 0, e = 0;
+  const still = floor(millis() / 1000 * FPS);
   order.forEach((c, rank) => {
+    if (rank === cells.length) casters = e;     // splosh casts no shadow
     // drawn softer than the physics outline, and bigger the nearer it is, so near cells lap over far ones
     const z = depth(c), at = centroid(c.show), big = 1 - DEPTH / 2 + DEPTH * z + 0.06;
-    const base = rounded(c.show, 2).map(q => ({ x: at.x + (q.x - at.x) * big, y: at.y + (q.y - at.y) * big }));
+    // every frame the clay has been handled again: the outline shifts a hair, differently each time
+    const base = rounded(c.show, 2).map((q, i) => {
+      const boil = 1 + (noise(c.seed + i * 0.4, still * 3.7) - 0.5) * 2 * BOIL / max(6, Math.hypot(q.x - at.x, q.y - at.y));
+      return { x: at.x + (q.x - at.x) * big * boil, y: at.y + (q.y - at.y) * big * boil };
+    });
     const m = base.length, a = area(base), turn = a > 0 ? 1 : -1;
     let around = 0;
     for (let i = 0; i < m; i++) { const b = base[(i + 1) % m]; around += Math.hypot(b.x - base[i].x, b.y - base[i].y); }
@@ -737,16 +820,16 @@ function buildForms() {
     }
     // two corners per outline point: one on the outline, one run inward right across the circle
     // that fits there: past the middle (where the dome is level anyway), never out the far side
-    const first = k / FLOATS, d = vertexData;
+    const first = k / FLOATS, d = vertexData, mark = c.dent;
     for (let i = 0; i < n; i++) {
       const q = p[i], w = pIn[i], far = rise[i] * 1.9;
-      d[k] = q.x; d[k + 1] = q.y; d[k + 2] = 0; d[k + 3] = c.tone;
-      d[k + 4] = w.x; d[k + 5] = w.y; d[k + 6] = rise[i]; d[k + 7] = c.seed;
-      d[k + 8] = at.x; d[k + 9] = at.y; d[k + 10] = layer; d[k + 11] = z;
-      d[k + 12] = q.x + w.x * far; d[k + 13] = q.y + w.y * far; d[k + 14] = far; d[k + 15] = c.tone;
-      d[k + 16] = w.x; d[k + 17] = w.y; d[k + 18] = rise[i]; d[k + 19] = c.seed;
-      d[k + 20] = at.x; d[k + 21] = at.y; d[k + 22] = layer; d[k + 23] = z;
-      k += 24;
+      for (let deep = 0; deep < 2; deep++) {
+        d[k] = q.x + w.x * far * deep; d[k + 1] = q.y + w.y * far * deep; d[k + 2] = far * deep; d[k + 3] = c.tone;
+        d[k + 4] = w.x; d[k + 5] = w.y; d[k + 6] = rise[i]; d[k + 7] = c.seed;
+        d[k + 8] = at.x; d[k + 9] = at.y; d[k + 10] = layer; d[k + 11] = z;
+        d[k + 12] = mark.x; d[k + 13] = mark.y; d[k + 14] = mark.r; d[k + 15] = mark.s * MARKS;
+        k += 16;
+      }
       // the strip between this point and the next, as two triangles
       const here = first + i * 2, next = first + ((i + 1) % n) * 2;
       indexData[e] = here; indexData[e + 1] = next; indexData[e + 2] = here + 1;
@@ -754,6 +837,7 @@ function buildForms() {
       e += 6;
     }
   });
+  if (!drops.length) casters = e;
   formFloats = k;
   return e;
 }
@@ -809,8 +893,9 @@ function paint() {
   gl.depthFunc(gl.LESS);
   set(bodyShader, 'uSize', width, height);
   set(bodyShader, 'uCasting', 0);
-  set(bodyShader, 'uLayers', cells.length);
+  set(bodyShader, 'uLayers', cells.length + drops.length);
   set(bodyShader, 'uTime', millis() / 1000);
+  set(bodyShader, 'uBoil', floor(millis() / 1000 * FPS) % 997, BOIL);
   set(bodyShader, 'uRough', ROUGH);
   set(bodyShader, 'uGrain', GRAIN);
   set(bodyShader, 'uDim', DIM);
@@ -825,16 +910,16 @@ function paint() {
   gl.useProgram(shadowShader);
   set(shadowShader, 'uSize', width, height);
   set(shadowShader, 'uCasting', 1);
-  set(shadowShader, 'uLayers', cells.length);
+  set(shadowShader, 'uLayers', cells.length + drops.length);
   set(shadowShader, 'uShadow', SHADOW);
   gl.colorMask(false, false, false, false);
-  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+  gl.drawElements(gl.TRIANGLES, casters, gl.UNSIGNED_INT, 0);
   gl.colorMask(true, true, true, true);
   gl.depthMask(false);
   gl.depthFunc(gl.EQUAL);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+  gl.drawElements(gl.TRIANGLES, casters, gl.UNSIGNED_INT, 0);
 }
 
 // where WebGL 2 is missing: plain flat shapes, so the page still works
