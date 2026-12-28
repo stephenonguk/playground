@@ -24,6 +24,7 @@
     dash: num('dash', 0.8),       // how long he takes to get to his next spot, s
     dashIn: num('din', 20),       // ease in and out of the dash, After Effects influence
     dashOut: num('dout', 90),
+    deep: num('deep', 0.28),      // how often he goes right off into the distance, 0..1
     spin: num('spin', 1.05),      // how long the turn on the way takes, s
     time: num('time', 1),         // stretch the pop timing
     lag: num('lag', 0.03),        // the trailing spikes run this far behind, s
@@ -216,7 +217,7 @@
   addSphere(EYES[1].c, EYES[1].r, 2, 48, 32);
 
   var CAM = 7.5, LENS = CAM - 2.2, spikeCount = 0;
-  var EMBED = PREVIEW || window.top !== window;
+  var FRAMED = !PREVIEW && window.top !== window;   // on the Play tab of the main site
   addSpike(STEM.dir, STEM.L, { rod: true, taper: [STEM.tip, STEM.base], from: STEM.from, early: true, set: 0, ring: 28 });
   // nothing else may grow through the eyes or the stem
   function clear(dir, L) {
@@ -500,15 +501,29 @@
   function place(s) { var f = fov(); return [s.x * f[0] * s.d, s.y * f[1] * s.d, CAM - s.d]; }
   function spotOf(p) { var f = fov(), d = CAM - p[2]; return { x: p[0] / (f[0] * d), y: p[1] / (f[1] * d), d: d }; }
   function ballPx(d) { return Math.min(W, H) / 2 / (TAN * d); }   // his radius on screen
+  // Things that sit on top of him: he can be caught anywhere he lands, never under a button.
+  // On the Play tab that is the title bar, the nav and the two arrows; on his own page, Back.
+  function blocked(x, y) {
+    if (!FRAMED) return !PREVIEW && x < 190 && y < 120;
+    var side = Math.min(x, W - x);
+    return W > 720 ? side < 160 && y > H * 0.33 && y < H * 0.5 : side < 115 && y > H * 0.66 && y < H * 0.84;
+  }
   function nextSpot() {
     // anywhere on the page, but always a real move: well away from here, and clearly nearer or further.
-    // He is never so far off that he is too small to hit.
+    // Now and then he goes right off into the distance, a speck, and from there he comes back close.
     var now = spotOf(D.p), near = 5, far = Math.max(8.5, Math.min(20, Math.min(W, H) / 2 / (TAN * 30)));
     var best = null, top = -1, half = Math.min(W, H) / 2;
+    var wasDeep = now.d > far * 1.3;
+    D.since = wasDeep ? 0 : (D.since || 0) + 1;
+    if (wasDeep) far = near * 1.8;
+    else if (P.deep > 0 && S.taps > 2 && (Math.random() < P.deep || D.since > 1.6 / P.deep)) { near = far * 1.8; far = Math.max(near * 1.5, Math.min(100, half / (TAN * 8))); }
     for (var i = 0; i < 60; i++) {
       var d = near * Math.pow(far / near, Math.random()), r = ballPx(d) * 1.65 + 20;   // his eyes stick out past the ball
-      var s = { x: (Math.random() * 2 - 1) * Math.max(0, 1 - r / (W / 2)), y: (Math.random() * 2 - 1) * Math.max(0, 1 - r / (H / 2)), d: d };
-      if (!EMBED && (s.x + 1) * W / 2 < 190 && (1 - s.y) * H / 2 < 120) continue;   // not under the Back button
+      var edge = Math.min(ballPx(d), 40) + 8, t = Math.max(r, FRAMED ? (W > 720 ? 72 : 110) + edge : 0), b = H - Math.max(r, FRAMED ? 72 + edge : 0);
+      if (t > b) t = b = (t + b) / 2;
+      var px = W / 2 + (Math.random() * 2 - 1) * Math.max(0, W / 2 - r), py = t + Math.random() * (b - t);
+      if (blocked(px, py)) continue;
+      var s = { x: px / W * 2 - 1, y: 1 - py / H * 2, d: d };
       var move = Math.hypot((s.x - now.x) * W / 2, (s.y - now.y) * H / 2) / half, depth = Math.abs(Math.log(d / now.d));
       var score = Math.min(move, 0.75) / 0.75 + Math.min(depth, 0.5) / 0.5;
       if (score > top) { top = score; best = s; }
@@ -549,7 +564,8 @@
   // is this point on him? The ball, his eyes and his nose count; the spikes do not, or you could never miss.
   function hit(x, y, touch) {
     var r = ballPx(CAM - D.p[2]), pad = touch ? 16 : 6, c = toPx([D.p[0], D.p[1] + B.y, D.p[2]]);
-    if (Math.hypot(x - c[0], y - c[1]) < Math.max(r * 1.08 + pad, touch ? 44 : 0)) return true;
+    // far off he is a speck, so there is always a fair-sized area to hit
+    if (Math.hypot(x - c[0], y - c[1]) < Math.max(r * 1.08 + pad, touch ? 44 : 28)) return true;
     if (!D.m) return false;
     function at(o, rad) {
       var m = D.m, w = [m[0] * o[0] + m[4] * o[1] + m[8] * o[2] + m[12], m[1] * o[0] + m[5] * o[1] + m[9] * o[2] + m[13], m[2] * o[0] + m[6] * o[1] + m[10] * o[2] + m[14]];
@@ -707,7 +723,7 @@
     model[12] = D.p[0]; model[13] = D.p[1] + B.y; model[14] = D.p[2];
     D.m = model;
     var fv = fov(), lightMat = lightAt(D.p);
-    var vp = mul(persp(fv[0], fv[1], 0.3, 60), lookAt([0, 0, CAM], [0, 0, 0], [0, 1, 0]));
+    var vp = mul(persp(fv[0], fv[1], 1, 130), lookAt([0, 0, CAM], [0, 0, 0], [0, 1, 0]));
 
     gl.bindVertexArray(vao);
     gl.enable(gl.DEPTH_TEST);
