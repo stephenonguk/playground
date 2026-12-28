@@ -1,7 +1,8 @@
 // Spiky: a blue clay ball with eyes and a big nose. He starts asleep with only the nose
 // out. Every tap fires a random set of spikes and wakes him a bit more, and it keeps going:
 // once every set is out, each tap pulls one back in and fires it again. R puts him back to
-// sleep. Awake, he leans and looks after the cursor.
+// sleep. Awake, he leans and looks after the cursor. Every tap also sends him spinning off to
+// another spot on the page, nearer or further away, so you have to chase him.
 // Plain WebGL2: one mesh (ball + eyes + spikes), spikes slide out of the ball
 // in the vertex shader, one shadow map for the soft clay shadows.
 (function () {
@@ -19,6 +20,11 @@
     easeIn: num('in', 100),       // ease in, After Effects influence
     curve: num('curve', 0.68),    // how much the eyelids curve (0.5 was the first pass, 1.0 was too much)
     bob: num('bob', 1),           // how much he bobs and bounces on a tap
+    chase: num('chase', 1),       // 0 keeps him in the middle
+    dash: num('dash', 0.8),       // how long he takes to get to his next spot, s
+    dashIn: num('din', 20),       // ease in and out of the dash, After Effects influence
+    dashOut: num('dout', 90),
+    spin: num('spin', 1.05),      // how long the turn on the way takes, s
     time: num('time', 1),         // stretch the pop timing
     lag: num('lag', 0.03),        // the trailing spikes run this far behind, s
     tilt: num('tilt', 0.22),      // how far he leans after the cursor, radians
@@ -209,7 +215,8 @@
   addSphere(EYES[0].c, EYES[0].r, 1, 48, 32);
   addSphere(EYES[1].c, EYES[1].r, 2, 48, 32);
 
-  var CAM = 7.5, spikeCount = 0;
+  var CAM = 7.5, LENS = CAM - 2.2, spikeCount = 0;
+  var EMBED = PREVIEW || window.top !== window;
   addSpike(STEM.dir, STEM.L, { rod: true, taper: [STEM.tip, STEM.base], from: STEM.from, early: true, set: 0, ring: 28 });
   // nothing else may grow through the eyes or the stem
   function clear(dir, L) {
@@ -263,7 +270,7 @@
   layout(location=4) in vec3 aLoc;
   uniform mat4 uModel, uViewProj, uLight;
   uniform vec2 uGrow[24];
-  uniform float uGrown;
+  uniform float uGrown, uLens;
   out vec3 vNrm, vObj, vTex;
   out vec4 vSh;
   out float vMat, vAO;
@@ -274,6 +281,9 @@
     float g = mix(gs.x, gs.y, fract(aMisc.z));
     g = pow(clamp(g, 0.0, 1.4), mix(0.8, 1.5, aMisc.w));
     float len = L * g;
+    // he turns and comes close, so a spike that points at the camera stops short of the lens
+    float toCam = (mat3(uModel) * aDir).z;
+    if (toCam > 0.02) len = min(len, max(0.0, (uLens - uModel[3].z) / toCam - 1.0));
     float emerge = smoothstep(0.0, 0.25, len);
     // a spike that is not out yet sits well under the skin, so its tip never pokes through
     float r = (1.0 + len - d - 0.2 * (1.0 - emerge)) * isSpike;
@@ -460,7 +470,9 @@
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
   var KEY = norm([-0.35, 0.62, 0.70]);
-  var lightMat = mul(ortho(10.2, 1, 45), lookAt([KEY[0] * 22, KEY[1] * 22, KEY[2] * 22], [0, 0, 0], [0, 1, 0]));
+  function lightAt(c) { // the shadow map travels with him
+    return mul(ortho(10.2, 1, 45), lookAt([c[0] + KEY[0] * 22, c[1] + KEY[1] * 22, c[2] + KEY[2] * 22], c, [0, 1, 0]));
+  }
 
   // ---------- state ----------
   var W = 1, H = 1, dpr = 1;
@@ -479,6 +491,78 @@
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   }
   var TAN = 0.444; // half field of view on the short side
+  function fov() { var asp = W / H; return asp >= 1 ? [TAN * asp, TAN] : [TAN, TAN / asp]; }
+
+  // ---------- the chase ----------
+  // A spot is where he is on the page (-1..1 each way) and how far from the camera.
+  var HOME = { x: 0, y: 0, d: CAM };
+  var D = { p: [0, 0, 0], a: [0, 0, 0], c: [0, 0, 0], to: HOME, t: 99, yaw: 0, y0: 0, y1: 0, rest: 0, roll: 0, vr: 0, lean: 0 };
+  function place(s) { var f = fov(); return [s.x * f[0] * s.d, s.y * f[1] * s.d, CAM - s.d]; }
+  function spotOf(p) { var f = fov(), d = CAM - p[2]; return { x: p[0] / (f[0] * d), y: p[1] / (f[1] * d), d: d }; }
+  function ballPx(d) { return Math.min(W, H) / 2 / (TAN * d); }   // his radius on screen
+  function nextSpot() {
+    // anywhere on the page, but always a real move: well away from here, and clearly nearer or further.
+    // He is never so far off that he is too small to hit.
+    var now = spotOf(D.p), near = 5, far = Math.max(8.5, Math.min(20, Math.min(W, H) / 2 / (TAN * 30)));
+    var best = null, top = -1, half = Math.min(W, H) / 2;
+    for (var i = 0; i < 60; i++) {
+      var d = near * Math.pow(far / near, Math.random()), r = ballPx(d) * 1.65 + 20;   // his eyes stick out past the ball
+      var s = { x: (Math.random() * 2 - 1) * Math.max(0, 1 - r / (W / 2)), y: (Math.random() * 2 - 1) * Math.max(0, 1 - r / (H / 2)), d: d };
+      if (!EMBED && (s.x + 1) * W / 2 < 190 && (1 - s.y) * H / 2 < 120) continue;   // not under the Back button
+      var move = Math.hypot((s.x - now.x) * W / 2, (s.y - now.y) * H / 2) / half, depth = Math.abs(Math.log(d / now.d));
+      var score = Math.min(move, 0.75) / 0.75 + Math.min(depth, 0.5) / 0.5;
+      if (score > top) { top = score; best = s; }
+      if (score >= 2) break;
+    }
+    return best;
+  }
+  function go(s, turn) {
+    var from = spotOf(D.p), way = s.x >= from.x ? 1 : -1;
+    D.a = D.p.slice(); D.to = s; D.t = 0;
+    // he swings out on a curve rather than sliding along a straight line
+    var bx = (s.y - from.y) * 0.3, by = -(s.x - from.x) * 0.3, flip = Math.random() < 0.5 ? -1 : 1;
+    if (!turn) flip = 0;
+    D.c = place({
+      x: Math.max(-0.85, Math.min(0.85, (from.x + s.x) / 2 + bx * flip)),
+      y: Math.max(-0.85, Math.min(0.85, (from.y + s.y) / 2 + by * flip)),
+      d: Math.sqrt(from.d * s.d)
+    });
+    // a full turn on the way, rolling the way he is going, and he lands facing a slightly different way
+    var T = Math.PI * 2;
+    D.y0 = D.yaw;
+    if (turn) {
+      D.rest = (Math.random() - 0.5) * 1.1;
+      D.y1 = way > 0 ? D.rest + T * Math.ceil((D.y0 + T * 0.75 - D.rest) / T) : D.rest + T * Math.floor((D.y0 - T * 0.75 - D.rest) / T);
+      D.lean = (Math.random() - 0.5) * 0.5; D.vr -= way * 4;
+    } else {
+      D.rest = 0; D.lean = 0;
+      D.y1 = T * Math.round(D.y0 / T);
+    }
+  }
+  function travel(dt) {
+    D.t += dt;
+    var e = bezier(P.dashIn / 100, 0, 1 - P.dashOut / 100, 1, Math.min(1, D.t / P.dash)), b = place(D.to), f = 1 - e;
+    for (var i = 0; i < 3; i++) D.p[i] = D.a[i] * f * f + D.c[i] * 2 * f * e + b[i] * e * e;
+    D.yaw = D.y0 + (D.y1 - D.y0) * bezier(P.dashIn / 100, 0, 0.2, 1, Math.min(1, D.t / P.spin));
+  }
+  function toPx(p) { var s = spotOf(p); return [(1 + s.x) * W / 2, (1 - s.y) * H / 2]; }
+  // is this point on him? The ball, his eyes and his nose count; the spikes do not, or you could never miss.
+  function hit(x, y, touch) {
+    var r = ballPx(CAM - D.p[2]), pad = touch ? 16 : 6, c = toPx([D.p[0], D.p[1] + B.y, D.p[2]]);
+    if (Math.hypot(x - c[0], y - c[1]) < Math.max(r * 1.08 + pad, touch ? 44 : 0)) return true;
+    if (!D.m) return false;
+    function at(o, rad) {
+      var m = D.m, w = [m[0] * o[0] + m[4] * o[1] + m[8] * o[2] + m[12], m[1] * o[0] + m[5] * o[1] + m[9] * o[2] + m[13], m[2] * o[0] + m[6] * o[1] + m[10] * o[2] + m[14]];
+      if (w[2] > CAM - 1) return false;
+      var q = toPx(w);
+      return Math.hypot(x - q[0], y - q[1]) < rad * ballPx(CAM - w[2]) + pad;
+    }
+    for (var e = 0; e < 2; e++) if (at(EYES[e].c, EYES[e].r)) return true;
+    var tz = D.m[2] * STEM.dir[0] + D.m[6] * STEM.dir[1] + D.m[10] * STEM.dir[2];
+    var len = tz > 0.02 ? Math.min(STEM.L, Math.max(0, (LENS - D.p[2]) / tz - 1)) : STEM.L;
+    for (var k = 0; k <= len; k += 0.08) if (at(stemAt(1 + k), STEM.base)) return true;
+    return false;
+  }
 
   for (var si = 0; si < P.sets; si++) S.sets.push({ on: si === 0, t: 9, from: [0, 0], fast: si ? 0 : 1, slow: si ? 0 : 1, again: false, rate: 1 });   // set 0, his nose, is out from the start and stays out
   function tap() {
@@ -497,6 +581,7 @@
     // the tap knocks him: he dips and squashes, then bobs back on two springs
     var kick = 0.75 + Math.random() * 0.5;
     B.vy -= 4.4 * P.bob * kick; B.vs -= 3.3 * P.bob * (1.5 - kick);
+    if (P.chase) go(nextSpot(), true);
   }
   var B = { y: 0, vy: 0, s: 0, vs: 0 };   // bob (up/down, in ball radii) and bounce (size)
   function spring(pos, vel, hz, damp, dt) {
@@ -506,18 +591,17 @@
   }
   // waking up: how far the eyes are open after 0, 1, 2, 3, 4+ taps. Both eyes open the same.
   var WAKE = [[0, 0], [0.30, 0.30], [0.55, 0.55], [0.82, 0.82], [1, 1]];
-  function reset() { S.sets.forEach(function (s, i) { s.on = i === 0; }); S.last = -1; S.taps = 0; }
+  function reset() { S.sets.forEach(function (s, i) { s.on = i === 0; }); S.last = -1; S.taps = 0; go(HOME, false); }
   function setPointer(e) {
     S.px = e.clientX - W / 2; S.py = e.clientY - H / 2; S.has = true;
-    canvas.style.cursor = 'pointer';
   }
   if (!PREVIEW) {
     window.addEventListener('pointermove', setPointer);
     window.addEventListener('pointerdown', function (e) {
       setPointer(e);
-      if (e.button) return;
-      // a tap anywhere counts: his nose and spikes run off the screen
-      tap();
+      if (e.button || e.target !== canvas) return;
+      // you have to catch him
+      if (!P.chase || hit(e.clientX, e.clientY, e.pointerType !== 'mouse')) tap();
     });
     window.addEventListener('pointerup', function (e) { if (e.pointerType !== 'mouse') S.has = false; });
     window.addEventListener('pointercancel', function () { S.has = false; });
@@ -557,20 +641,25 @@
     S.t += dt;
     if (PREVIEW) {
       // tile: he sleeps for a moment, gets tapped on his own, set after set, then goes back to sleep
-      var nap = 1.8, beat = 0.7, taps = P.sets + 2, ph = S.t % (nap + taps * beat + 1.5);
+      var nap = 1.8, beat = 1.4, taps = P.sets + 2, ph = S.t % (nap + taps * beat + 1.5);
       if (ph < S.pvPhase) reset();
       S.pvPhase = ph;
       while (ph > nap && S.taps < Math.min(Math.floor((ph - nap) / beat) + 1, taps)) tap();
       S.px = Math.cos(S.t * 0.7) * W * 0.3; S.py = Math.sin(S.t * 0.9) * H * 0.25; S.has = true;
     }
+    travel(dt);
     var tx = 0, ty = 0;
     if (S.has) {
-      var m = Math.max(W, H) * 0.5;
-      tx = Math.max(-1, Math.min(1, S.px / m)); ty = Math.max(-1, Math.min(1, S.py / m));
+      // he looks from where he is to where the cursor is
+      var m = Math.max(W, H) * 0.5, me = toPx(D.p);
+      tx = Math.max(-1, Math.min(1, (S.px + W / 2 - me[0]) / m)); ty = Math.max(-1, Math.min(1, (S.py + H / 2 - me[1]) / m));
+      var cur = !P.chase || hit(S.px + W / 2, S.py + H / 2, false) ? 'pointer' : 'default';
+      if (cur !== S.cur) canvas.style.cursor = S.cur = cur;
     }
     for (var n = Math.max(1, Math.ceil(dt / 0.004)), k = 0; k < n; k++) {
       var r = spring(B.y, B.vy, 2.7, 0.24, dt / n); B.y = r[0]; B.vy = r[1];
       r = spring(B.s, B.vs, 4.1, 0.26, dt / n); B.s = r[0]; B.vs = r[1];
+      r = spring(D.roll - D.lean, D.vr, 1.6, 0.42, dt / n); D.roll = r[0] + D.lean; D.vr = r[1];
     }
     var want = WAKE[Math.min(S.taps, WAKE.length - 1)];
     S.flinch += dt; S.blink += dt;
@@ -606,15 +695,19 @@
   function draw() {
     resize();
     var follow = 0.1 + 0.9 * S.awake;   // asleep, he does not track the cursor
-    var model = rotYX(S.lx * P.tilt * follow, S.ly * P.tilt * 0.8 * follow);
+    // out at the sides he turns in towards the camera, so you still get his face
+    var back = CAM - D.p[2], inX = Math.atan2(-D.p[0], back) * 0.85, inY = Math.atan2(D.p[1], Math.hypot(D.p[0], back)) * 0.85;
+    var model = rotYX(D.yaw + inX + S.lx * P.tilt * follow, inY + S.ly * P.tilt * 0.8 * follow);
+    var cz = Math.cos(D.roll), sz = Math.sin(D.roll);
+    model = mul(new Float32Array([cz, sz, 0, 0, -sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), model);
     // bounce: he squashes wide and short, then stretches; bob: he rides up and down
     var sq = Math.max(-0.3, Math.min(0.3, B.s + (1 - S.awake) * 0.03 * Math.sin(S.t * 1.7)));   // slow breathing while asleep
     var sxz = 1 - sq * 0.55, sy = 1 + sq;
     for (var c = 0; c < 3; c++) { model[c * 4] *= sxz; model[c * 4 + 1] *= sy; model[c * 4 + 2] *= sxz; }
-    model[13] = B.y;
-    var asp = W / H;
-    var txn = asp >= 1 ? TAN * asp : TAN, tyn = asp >= 1 ? TAN : TAN / asp;
-    var vp = mul(persp(txn, tyn, 0.3, 60), lookAt([0, 0, CAM], [0, 0, 0], [0, 1, 0]));
+    model[12] = D.p[0]; model[13] = D.p[1] + B.y; model[14] = D.p[2];
+    D.m = model;
+    var fv = fov(), lightMat = lightAt(D.p);
+    var vp = mul(persp(fv[0], fv[1], 0.3, 60), lookAt([0, 0, CAM], [0, 0, 0], [0, 1, 0]));
 
     gl.bindVertexArray(vao);
     gl.enable(gl.DEPTH_TEST);
@@ -631,6 +724,7 @@
     gl.uniformMatrix4fv(depth.u.uViewProj, false, lightMat);
     gl.uniformMatrix4fv(depth.u.uLight, false, lightMat);
     gl.uniform2fv(depth.u.uGrow, GROW);
+    gl.uniform1f(depth.u.uLens, LENS);
     gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
@@ -644,6 +738,7 @@
     gl.uniformMatrix4fv(main.u.uViewProj, false, vp);
     gl.uniformMatrix4fv(main.u.uLight, false, lightMat);
     gl.uniform2fv(main.u.uGrow, GROW);
+    gl.uniform1f(main.u.uLens, LENS);
     gl.uniform1f(main.u.uGrown, S.grown || 0);
     gl.uniform3fv(main.u.uKey, KEY);
     gl.uniform1f(main.u.uSoft, P.soft);
@@ -651,7 +746,8 @@
     gl.uniform4f(main.u.uEye, 0, 0, 0, 0);
     gl.uniform4fv(main.u.uEye, [EYES[0].c[0], EYES[0].c[1], EYES[0].c[2], EYES[0].r, EYES[1].c[0], EYES[1].c[1], EYES[1].c[2], EYES[1].r]);
     // the pupils follow the cursor on top of the cross-eyed rest
-    var gx = S.lx * 0.55 * S.awake, gy = -S.ly * 0.5 * S.awake;
+    // (and make up for the way he landed, so he looks back at you)
+    var gx = (S.lx * 0.55 - D.rest * 0.45) * S.awake, gy = -S.ly * 0.5 * S.awake;
     gl.uniform2f(main.u.uLid, S.lid[0], S.lid[1]);
     gl.uniform1f(main.u.uCurve, P.curve);
     gl.uniform3fv(main.u.uUp, FUP);
@@ -691,6 +787,9 @@
     leave: function () { S.has = false; },
     tap: tap,
     reset: reset,
+    dash: D, hit: hit, spot: function () { return toPx(D.p).concat(ballPx(CAM - D.p[2])); },
+    // put him somewhere at once, for stills: page position -1..1, distance, which way he faces
+    put: function (x, y, d, yaw) { D.to = { x: x, y: y, d: d }; D.a = D.c = place(D.to); D.t = 99; D.y0 = D.y1 = D.rest = yaw || 0; D.lean = D.roll = D.vr = 0; },
     // settle as if tapped n times (nose plus n sets of spikes), for stills
     open: function (n) {
       n = n === undefined || n === true ? P.sets - 1 : n === false ? 0 : n;
