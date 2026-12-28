@@ -506,6 +506,7 @@
   function blocked(x, y) {
     if (!FRAMED) return !PREVIEW && x < 190 && y < 120;
     var side = Math.min(x, W - x);
+    if (W > 720 && W - x < 100 && y > H * 0.68) return true;   // the contact icons, which stack up the right side in a narrower window
     return W > 720 ? side < 160 && y > H * 0.33 && y < H * 0.5 : side < 115 && y > H * 0.66 && y < H * 0.84;
   }
   function nextSpot() {
