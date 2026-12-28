@@ -26,7 +26,7 @@ const MEANDER = 0.06;     // how far the cut wanders off the blade's line, as a 
 const FPS = 12;            // the picture is held on twelve frames a second, like stop-motion; the physics runs smooth underneath
 const BOIL = 0.8;          // how much the clay shifts between frames, px: the hand-made wobble of claymation
 const MARKS = 1;           // how deep the thumbprints are where a cell gets pushed: 0 is none
-const SPLOSH = 1;          // how much splosh flies off a cut: 0 is none, 2 is messy
+const SPLOSH = 1;          // how much splosh flies off a cut: 1 is two or three blobs, 0 is none
 const GAPE = 0.08;        // how wide the cut opens behind the blade, as a share of the cell's size (half-width)
 const SWING = 0.028;      // how much the halves turn as they peel apart, radians per step at first
 const KICK = 2.5;        // how hard the two halves fly apart when cut, px per step
@@ -182,7 +182,7 @@ function splosh(c, x, y, dx, dy, count, forward) {
     drops.push({
       x: x + random(-3, 3), y: y + random(-3, 3),
       vx: ux * along - uy * side, vy: uy * along + ux * side - random(0.6, 1.8),   // a little upward, then it falls
-      r: random(2.6, 8) * size, life: 1, fade: random(0.9, 1.5), tone: c.tone, seed: random(1000),
+      r: random(7, 13) * size, life: 1, fade: random(0.7, 1.1), tone: c.tone, seed: random(1000),
     });
   }
 }
@@ -252,7 +252,7 @@ function slice(c, a, b) {
       const two = divide(c, c.cut, h);
       c.cut = null;
       if (two) {
-        splosh(c, h.x, h.y, dx, dy, round(random(4, 8) * SPLOSH), 1);     // the blade bursts out the far side
+        splosh(c, h.x, h.y, dx, dy, round(random(2, 3) * SPLOSH), 1);     // two or three blobs where the blade bursts out the far side
         return { two, t: h.t };
       }
     } else if (!isIn) {
@@ -262,7 +262,6 @@ function slice(c, a, b) {
   }
   if (isIn && c.cut) {
     c.cut.path.push({ x: b.x, y: b.y });
-    if (random() < 0.55 * SPLOSH) splosh(c, b.x, b.y, dx, dy, 1, 0.3);
   } else c.cut = null;
   return null;
 }
