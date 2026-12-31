@@ -52,6 +52,37 @@
     /* the folio shows this slide full screen (since 2026-12-18): keep the hint and the bag clear of its tab bar and contact icons */
     .folio #hint { bottom: 96px; }
     .folio #bag { right: 92px; bottom: 88px; }
+
+    /* the lofi look (lofi.js), after the opening shot of the reel. --px is one of its big pixels: everything sits on that grid */
+    @font-face { font-family: "Jersey 10"; src: url(fonts/jersey-10.woff2) format("woff2"); font-display: swap; }
+    @font-face { font-family: Silkscreen; src: url(fonts/silkscreen.woff2) format("woff2"); font-display: swap; }
+    .lofi { --px: 3px; --big: "Jersey 10", var(--mono); --small: Silkscreen, var(--mono); --cream: #f0dccb; --yellow: #f9c800; background: #0c0b0b; }
+    .lofi canvas.p5Canvas { opacity: 0; }
+    #lofi { position: fixed; top: 0; left: 0; z-index: 1; pointer-events: none; image-rendering: pixelated; }
+    .lofi #hud { inset: 0 auto auto 0; image-rendering: pixelated; }
+    .lofi .ui { font-family: var(--small); font-size: calc(var(--px) * 8); letter-spacing: 0; line-height: 1.25; -webkit-font-smoothing: none; }
+    .lofi #score, .lofi #hint, .lofi #msg.stomp { text-shadow: var(--px) var(--px) 0 #0c0b0b; }   /* so it reads by day too */
+    .lofi #score { color: var(--cream); }
+    .lofi #score b { font: 400 calc(var(--px) * 37.333)/0.8 var(--big); color: var(--yellow); margin-bottom: calc(var(--px) * 3); }
+    .lofi #score small { font-size: inherit; color: var(--label, #8fa6ea); }
+    .lofi #hint { width: max-content; max-width: 92vw; color: var(--label, #8fa6ea); }
+    .lofi #hint b { font: 400 calc(var(--px) * 18.667)/1 var(--big); letter-spacing: 0; text-transform: none; color: var(--cream); margin-bottom: calc(var(--px) * 2); }
+    .lofi #msg { padding: calc(var(--px) * 2) calc(var(--px) * 4) calc(var(--px) * 3); font: 400 calc(var(--px) * 18.667)/1 var(--big); text-transform: none; background: var(--yellow); color: #0c0b0b; }
+    .lofi #msg { bottom: calc(44px + var(--px) * 36); }   /* above the hint */
+    .lofi.folio #msg { bottom: calc(112px + var(--px) * 36); }
+    .lofi #msg.meh { background: var(--cream); color: #0c0b0b; }
+    .lofi #msg.bad { background: #8a2c3c; color: #fff3e6; }
+    .lofi #msg.stomp { background: none; padding: 0; color: var(--cream); rotate: none; }
+    .lofi #msg.stomp b { font: 400 calc(var(--px) * 56)/0.8 var(--big); letter-spacing: 0; color: var(--yellow); margin-bottom: calc(var(--px) * 3); }
+    .lofi #msg.stomp.show { animation: lofi-pop 0.3s steps(4) both; }
+    @keyframes lofi-pop { 0% { translate: -50% 40px; } 60% { translate: -50% -12px; } 100% { translate: -50% 0; } }
+    /* the bag's buttons are keys off the laptop's keyboard */
+    .lofi #bag { gap: calc(var(--px) * 2); border-radius: 0; color: var(--cream); }
+    .lofi #bag button { width: calc(var(--px) * 24); height: calc(var(--px) * 18); border: 0; border-radius: 0; background: var(--cream); color: #0c0b0b; box-shadow: 0 var(--px) 0 #b87b12, 0 calc(var(--px) * 2) 0 #6d4712, inset 0 var(--px) 0 #fff3e6; transition: none; }
+    .lofi #bag button:hover { translate: 0 calc(var(--px) * -1); }
+    .lofi #bag button:active, .lofi #bag button.out { translate: 0 var(--px); opacity: 1; background: var(--yellow); box-shadow: 0 var(--px) 0 #6d4712; }
+    #bag svg.lo, .lofi #bag svg:not(.lo) { display: none; }
+    .lofi #bag svg.lo { display: block; width: calc(var(--px) * 16); height: calc(var(--px) * 8); shape-rendering: crispEdges; }
   </style>
   <script>
     if (window.top !== window) document.documentElement.classList.add('embedded');
@@ -69,13 +100,14 @@
   <div class="ui" id="hint"><b>Do a kickflip</b>Drag to push, flick to flip.</div>
   <div class="ui" id="msg" role="status"></div>
   <div class="ui" id="bag" aria-label="The bag: a kicker and a rail">
-    <button type="button" data-ob="kicker" title="Kicker: click to put it out, drag it about, drop it back here"><svg viewBox="0 0 48 30" aria-hidden="true"><path d="M4 25 Q30 24 41 9 L41 25 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="28" cy="20.5" r="3" fill="#FFE600"/><circle cx="35" cy="16" r="2.6" fill="#FF4F5A"/><rect x="18" y="20" width="5" height="3.6" rx="1" fill="#1877F2" transform="rotate(-12 20 22)"/></svg></button>
-    <button type="button" data-ob="rail" title="Rail: click to put it out, drag it about, drop it back here"><svg viewBox="0 0 48 30" aria-hidden="true"><rect x="3" y="9" width="42" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 14v11M37 14v11M7 25h8M33 25h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="15" y="10" width="5" height="3" fill="#FFE600"/><rect x="23" y="10" width="4" height="3" fill="#FF4F5A"/><rect x="30" y="10" width="5" height="3" fill="#39FF14"/></svg></button>
+    <button type="button" data-ob="kicker" title="Kicker: click to put it out, drag it about, drop it back here"><svg viewBox="0 0 48 30" aria-hidden="true"><path d="M4 25 Q30 24 41 9 L41 25 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="28" cy="20.5" r="3" fill="#FFE600"/><circle cx="35" cy="16" r="2.6" fill="#FF4F5A"/><rect x="18" y="20" width="5" height="3.6" rx="1" fill="#1877F2" transform="rotate(-12 20 22)"/></svg><svg class="lo" viewBox="0 0 16 8" aria-hidden="true"><path d="M13 0h2v1h-2zM12 1h3v1h-3zM11 2h4v1h-4zM9 3h6v1H9zM7 4h8v1H7zM4 5h11v1H4zM1 6h14v1H1z"/></svg></button>
+    <button type="button" data-ob="rail" title="Rail: click to put it out, drag it about, drop it back here"><svg viewBox="0 0 48 30" aria-hidden="true"><rect x="3" y="9" width="42" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 14v11M37 14v11M7 25h8M33 25h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="15" y="10" width="5" height="3" fill="#FFE600"/><rect x="23" y="10" width="4" height="3" fill="#FF4F5A"/><rect x="30" y="10" width="5" height="3" fill="#39FF14"/></svg><svg class="lo" viewBox="0 0 16 8" aria-hidden="true"><path d="M1 1h14v2H1zM3 3h1v4H3zM12 3h1v4h-1zM2 7h3v1H2zM11 7h3v1h-3z"/></svg></button>
   </div>
   <canvas id="hud"></canvas>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
-  <script src="art.js?v=24"></script>
-  <script src="sketch.js?v=67"></script>
+  <script src="art.js?v=25"></script>
+  <script src="lofi.js?v=1"></script>
+  <script src="sketch.js?v=68"></script>
   <script src="clip.js?v=6"></script>
   <script src="obstacles.js?v=5"></script>
   <script>

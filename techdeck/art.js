@@ -317,13 +317,16 @@ function makeFloorStickerLayer(faces, clients = [], lots = []) {   // faces: the
   // every picture goes down once, never twice: the big ones first (they are the hardest to fit), then the little faces
   const shuf = a => a.map(v => [rnd(), v]).sort((u, w) => u[0] - w[0]).map(u => u[1]);
   const few = (arr, keep, extra = 0) => shuf(arr).slice(0, Math.max(1, Math.round(arr.length * keep)) + extra), KEEP = 0.25;   // a light sprinkle: a quarter of them
-  const WIDE = FOLIO ? 2.6 : 1;
+  const WIDE = FOLIO ? (LOFI.on ? 1.75 : 2.6) : 1;   // (the board is bigger in lofi, so less floor shows: closer together)
+  // lofi in the folio: none under the rack and the hint, the bag, or the score (a phone shows none of those)
+  const busy = (px, py) => LOFI.on && FOLIO && !document.documentElement.classList.contains('phone') && ((py > 1.25 && (px < 1.7 || px > 2.3)) || (py < -2.2 && px > 3.4));
   const items = [...few(lots, KEEP).map(img => ({ img, kind: 'lot' })), ...few(clients, KEEP).map(img => ({ img, kind: 'client' })), ...few(faces, KEEP, 8).map(img => ({ img, kind: 'face' }))], placed = [];
   x.imageSmoothingQuality = 'high';
   for (let n = 0, tries = 0; n < items.length && tries < 20000; tries++) {
     const item = items[n], mult = item.kind === 'client' ? 1.5 : item.kind === 'lot' ? 1.15 : 1;
     const px = (rnd() - 0.5) * Math.min(8.4 * WIDE, A.w - 0.8), py = (rnd() - 0.5) * Math.min(6.4 * WIDE, A.h - 0.8), size = (STICKER_SIZE[0] + (STICKER_SIZE[1] - STICKER_SIZE[0]) * Math.pow(rnd(), 1.4)) * (FOLIO ? 1.9 : 1);
-    if (Math.hypot(px, py * 1.1) < 0.62) continue;                                    // keep the middle clear: that is where the deck plays
+    if (Math.hypot(px, py * 1.1) < (LOFI.on ? 1.2 + size * mult / 2 : 0.62)) continue;                                    // keep the middle clear: that is where the deck plays
+    if (busy(px, py)) continue;
     if (placed.some(q => Math.hypot(q[0] - px, (q[1] - py) * 1.2) < 0.5 * (q[2] + size * mult) * 0.92)) continue;   // hardly any overlap
     placed.push([px, py, size * mult]);
     const S = Math.round(size * mult * A.px);
