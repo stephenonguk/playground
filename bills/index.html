@@ -63,6 +63,15 @@
       box-sizing: border-box; width: 0.62em; height: 0.9em; border-radius: 0;
       background: var(--y); border: 0;
     }
+    /* phones: the whole slider fills the width, with a block big enough for a thumb */
+    @media (max-width: 699px) {
+      .amount { font-size: clamp(30px, 9.2vw, 64px); }
+      .amount input { height: 1.4em; }
+      .amount input::-webkit-slider-runnable-track { height: 0.22em; }
+      .amount input::-moz-range-track { height: 0.22em; }
+      .amount input::-webkit-slider-thumb { width: 0.8em; height: 1.2em; margin-top: -0.49em; }
+      .amount input::-moz-range-thumb { width: 0.8em; height: 1.2em; }
+    }
     .amount input:focus-visible::-webkit-slider-thumb { outline: 0.06em dashed var(--y); outline-offset: 0.08em; }
   </style>
 </head>
